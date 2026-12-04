@@ -39,6 +39,8 @@ Agent runs have independent per-officer access checks. Administrators can summar
 
 The default provider is SQLite. The [PostgreSQL deployment guide](net8/BlotterSync/SUPABASE_INTEGRATION_GUIDE.md) describes the EF migration chain, least-privilege sync login, PostGIS setup, and database verification. The API continues to use the local SQLite store and existing outbox sync service. Existing SQL Server configuration is also supported with `DatabaseProvider=SqlServer`.
 
+See the [backup, recovery and demo checklist](docs/BACKUP_RECOVERY_DEMO.md) for the current environment, restore evidence and role acceptance steps.
+
 For non-demo Development use, set `Demo__Enabled=false` and set `ConnectionStrings__LocalConnection` to your intended local database; the development configuration otherwise selects the demo file. Production uses the main configuration and has no demo login.
 
 Production requires `Jwt__Key` (at least 32 bytes), plus `Jwt__Issuer` and `Jwt__Audience` if changing the defaults. Use a .NET-capable host, HTTPS, and a persistent private volume for `App_Data`. For a production process without a launch profile:
