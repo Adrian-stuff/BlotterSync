@@ -66,19 +66,7 @@ public sealed class PublicAnalyticsController : ControllerBase
             return Conflict("The publication policy conflicts with an existing release.");
         }
 
-        await using var incidentTransaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-        var incidents = db.BlotterRecords.AsNoTracking().Where(record =>
-            record.IncidentDate >= starts && record.IncidentDate < ends && record.Status != BlotterRecord.ArchivedStatus &&
-            record.Details != null && record.Details.VerifiedAtUtc != null);
-        var cells = new List<ReleasedCell>(policy.Areas.Length);
-        foreach (var area in policy.Areas)
-        {
-            var count = await incidents.CountAsync(record =>
-                record.Details!.Latitude >= area.South && record.Details.Latitude < area.North &&
-                record.Details.Longitude >= area.West && record.Details.Longitude < area.East, ct);
-            cells.Add(Release(area.Id, count, policy.MinimumCount));
-        }
-        await incidentTransaction.CommitAsync(ct);
+        var cells = await VerifiedIncidentBuckets.ExtractAsync(db, policy, window, ct);
 
         store.PublishedAnalyticsPeriods.Add(new PublishedAnalyticsPeriod
         {
@@ -101,13 +89,9 @@ public sealed class PublicAnalyticsController : ControllerBase
         return new AnalyticsFeed(true, policy.MinimumCount, policy.Areas, policy.Periods.Select((period, index) =>
             new ReleasedPeriod(period.Id, period.Label, period.StartsAt.UtcDateTime, period.EndsAt.UtcDateTime,
                 policy.Areas.Select((area, column) =>
-                    Release(area.Id, syntheticCounts[index][column], policy.MinimumCount)).ToArray())).ToArray());
+                    ReleasedCell.FromCount(area.Id, syntheticCounts[index][column], policy.MinimumCount)).ToArray())).ToArray());
     }
-
-    private static ReleasedCell Release(string areaId, int count, int minimum) =>
-        new(areaId, count >= minimum ? count : null);
 
     private sealed record AnalyticsFeed(bool Demo, int MinimumCount, AnalyticsArea[] Areas, ReleasedPeriod[] Periods);
     private sealed record ReleasedPeriod(string Id, string Label, DateTime StartsAtUtc, DateTime EndsAtUtc, ReleasedCell[] Cells);
-    private sealed record ReleasedCell(string AreaId, int? Count);
 }

@@ -1,0 +1,67 @@
+using System.Security.Claims;
+using System.Text.Json;
+using BlotterSync.Controllers;
+using BlotterSync.Models;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Xunit;
+
+namespace BlotterSync.Tests;
+
+public class IncidentDensityTests
+{
+    [Fact]
+    public async Task FiltersUseLocalCalendarAndAssignedAccess()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new BlotterSyncContext(new DbContextOptionsBuilder<BlotterSyncContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        db.Categories.Add(new Category { CategoryId = 1, Name = "Synthetic", SeverityLevel = 1 });
+        foreach (var id in new[] { 1, 2 })
+            db.Officers.Add(new Officer { OfficerId = id, Username = $"synthetic{id}", BadgeNumber = $"B{id}",
+                FirstName = "Synthetic", LastName = "Officer", Role = "Officer", PasswordHash = "fixture" });
+        db.BlotterRecords.AddRange(
+            Create(1, 1, new DateTime(2026, 1, 1, 16, 0, 0)),
+            Create(2, 1, new DateTime(2026, 1, 2, 1, 0, 0)),
+            Create(3, 2, new DateTime(2026, 1, 2, 1, 30, 0)),
+            Create(4, 1, new DateTime(2026, 1, 1, 15, 59, 59)),
+            Create(5, 1, new DateTime(2026, 1, 2, 16, 0, 0)),
+            Create(6, 1, new DateTime(2026, 1, 2, 1, 0, 0), verified: false),
+            Create(7, 1, new DateTime(2026, 1, 2, 1, 0, 0), archived: true));
+        await db.SaveChangesAsync();
+        var controller = new IncidentDensityController(db, new ConfigurationBuilder().Build());
+        var day = new DateOnly(2026, 1, 2);
+
+        async Task<JsonElement> Read(string role)
+        {
+            controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(
+                    [new Claim(ClaimTypes.NameIdentifier, "1"), new Claim(ClaimTypes.Role, role)], "fixture"))
+            } };
+            return JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await controller.Get(day, day, default)).Value);
+        }
+
+        var officer = await Read("Officer");
+        Assert.Equal(2, officer.GetProperty("coverage").GetProperty("matchingIncidents").GetInt32());
+        Assert.Equal(new[] { 0, 9 }, officer.GetProperty("peakHours").EnumerateArray().Select(h => h.GetInt32()));
+        Assert.Equal(JsonValueKind.Null, officer.GetProperty("coverage").GetProperty("mappedIncidents").ValueKind);
+        var admin = await Read("Admin");
+        Assert.Equal(3, admin.GetProperty("coverage").GetProperty("matchingIncidents").GetInt32());
+        Assert.Equal(2, admin.GetProperty("hours")[9].GetProperty("count").GetInt32());
+        Assert.IsType<BadRequestObjectResult>(await controller.Get(day, day.AddDays(-1), default));
+        Assert.Contains(typeof(IncidentDensityController).GetCustomAttributes(typeof(AuthorizeAttribute), true),
+            attribute => ((AuthorizeAttribute)attribute).Policy == "BlotterStaff");
+    }
+
+    private static BlotterRecord Create(int id, int officer, DateTime date, bool verified = true, bool archived = false) =>
+        new() { RecordId = id, DeskOfficerId = officer, CategoryId = 1, TrackingNumber = $"S-{id}",
+            IncidentDate = date, Narrative = "Synthetic", Location = "Synthetic",
+            Status = archived ? BlotterRecord.ArchivedStatus : "Pending",
+            Details = new BlotterRecordDetails { VerifiedAtUtc = verified ? date : null } };
+}

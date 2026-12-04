@@ -189,6 +189,9 @@ var publicAnalyticsPath = Path.GetFullPath(
 Directory.CreateDirectory(Path.GetDirectoryName(publicAnalyticsPath)!);
 builder.Services.AddDbContext<PublicAnalyticsStore>(options => options.UseSqlite(
     new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = publicAnalyticsPath }.ConnectionString));
+var warehousePath = Path.Combine(builder.Environment.ContentRootPath, "App_Data", "incident-warehouse.db");
+builder.Services.AddDbContext<IncidentWarehouse>(options => options.UseSqlite(
+    new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = warehousePath, ForeignKeys = true }.ConnectionString));
 builder.Services.AddControllers(options => options.Filters.Add<AdministrativeAuditFilter>());
 builder.Services.AddEndpointsApiExplorer();
 
@@ -223,6 +226,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     await residentIntake.InitializeAsync();
     await scope.ServiceProvider.GetRequiredService<AdministrativeAuditStore>().InitializeAsync();
     await scope.ServiceProvider.GetRequiredService<PublicAnalyticsStore>().InitializeAsync();
+    await scope.ServiceProvider.GetRequiredService<IncidentWarehouse>().Database.EnsureCreatedAsync();
 }
 
 if (app.Environment.IsDevelopment())

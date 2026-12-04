@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Staff incident analytics | BlotterSync</title>
+<link rel="stylesheet" href="vendor/leaflet-1.9.4/leaflet.css">
+<style>
+body{margin:0;background:#f5f7fa;color:#172a3a;font:16px system-ui}main{max-width:1100px;margin:auto;padding:24px}form{display:flex;gap:12px;flex-wrap:wrap;align-items:end}label{display:grid;gap:4px}input,button{font:inherit;min-height:44px}button{background:#175e64;color:white;border:0;padding:0 16px;border-radius:5px}section{background:white;padding:16px;border-radius:8px;margin-top:16px;min-width:0}#density-map{height:320px;background:#e5eef2}#analytics-layout{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:780px){#analytics-layout{grid-template-columns:1fr}}
+</style></head><body><main>
+<a href="dashboard.html">Staff dashboard</a><h1>Incident density and peak hours</h1>
+<form id="filters"><label>From <input type="date" name="from" required></label><label>Through <input type="date" name="through" required></label><button>Apply filters</button></form>
+<p id="status" role="status"></p>
+<div id="results" hidden><p id="active-filters"></p><p id="coverage"></p><p id="peaks"></p>
+<div id="analytics-layout"><section><h2>Incident density</h2><p id="map-status"></p><div id="density-map" aria-label="Incident counts by grid cell"></div></section>
+<section><h2>Incidents by local hour</h2><canvas id="hours" role="img" aria-label="Incident counts for each local hour"></canvas></section></div></div>
+<script src="vendor/leaflet-1.9.4/leaflet.js"></script><script src="vendor/chart.js-4.5.1/chart.umd.min.js"></script><script src="staff-analytics.js"></script>
+</main></body></html>

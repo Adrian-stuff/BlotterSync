@@ -97,3 +97,25 @@ python3 scripts/smoke-test.py http://127.0.0.1:5180 /path/to/disposable-smoke.db
 The HTTP smoke script first verifies demo mode, creates synthetic test accounts/records in that development database, and checks authentication, isolation, immutable reviews, drafts and explicit filing. Tests never require a cloud database or model key.
 
 See [the implementation plan](docs/AI_IMPLEMENTATION_PLAN.md) for architecture and acceptance criteria, and [the agent API](docs/AGENT_API.md) for endpoint contracts.
+
+## Public incident analytics
+
+The kiosk reads a frozen release from GET /api/public/incident-analytics. Demo mode uses labeled synthetic reporting areas and totals. Live mode stays unavailable until an approved PublicAnalytics policy is configured and an administrator publishes a closed period.
+
+Configure PublicAnalytics:PolicyApproved, MinimumCount (at least 5), Areas, and Periods. Each area needs Id, Label, South, West, North, and East. Each period needs Id, Label, StartsAt, and EndsAt with explicit offsets. Areas and periods must not overlap. Use barangay-approved boundaries and time buckets only. POST /api/staff/incident-analytics/{periodId}/publish freezes a closed period. Existing publication boundaries and suppression thresholds cannot change within the series.
+
+Counts include only verified, unarchived formal incidents whose private coordinates fall within an approved area and period. The API releases no totals that include suppressed cells. Zero and small counts share the same null representation. The Leaflet map and both Chart.js views use the same released cells. Exact incident coordinates, record IDs, staff details, and narratives are never released. Keep App_Data/public-analytics.db in backups so already-published periods cannot be recomputed after a restart or restore.
+
+For synthetic verification run dotnet test BlotterSync.Tests/BlotterSync.Tests.csproj --filter FullyQualifiedName~PublicAnalyticsTests.
+
+## Staff incident density
+
+Open Incident analytics from the staff dashboard. Officers see assigned blotters and administrators see all assignments. The date filters are inclusive in Manila time and the hour chart includes verified, unarchived records with or without a map point. The density map groups already-linked private PostGIS points into 0.005-degree cells. It reports the mapped subset separately.
+
+Set ConnectionStrings__StaffAnalytics to a PostgreSQL login for the same BlotterSync database that the operational store syncs with. Have the database operator grant the login USAGE on blottersync_private and the PostGIS extension schema, SELECT on blottersync_private."SpatialCoordinates", and a SELECT RLS policy on that table. Do not use an owner login. Existing coordinate links must be populated by the authorized spatial process. The dashboard does not copy private points from SQLite or infer locations from text.
+
+## Incident warehouse batch job
+
+Run POST /api/staff/incident-warehouse/{periodId}/load with an administrator token. It can be invoked manually or by an existing secured scheduler. The job uses the approved reporting configuration and refuses open periods and demo settings. It normalizes incident timestamps to the configured UTC interval and assigns private numeric coordinates to non-overlapping area bounds. Invalid, missing, or out-of-area locations do not produce facts.
+
+The private App_Data/incident-warehouse.db file has AreaDimensions, PeriodDimensions, and IncidentFacts. Facts store only the area ID, period ID, and the permitted count. Null represents both zero and counts below the threshold. A batch replaces its period's facts in one transaction. Corrections to verification, dates, coordinates, or archive status are reflected on the next run. For a move between periods, rerun both periods. Existing area IDs and period IDs cannot redefine their boundaries or change their meaning. A failed load rolls back its partial writes and can be retried with the same period ID. Warehouse corrections do not replace public frozen releases.
