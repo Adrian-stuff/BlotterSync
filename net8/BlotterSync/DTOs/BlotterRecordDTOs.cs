@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel.DataAnnotations;
 
 namespace BlotterSync.DTOs
@@ -17,6 +17,11 @@ namespace BlotterSync.DTOs
             public string Location { get; set; } = null!;
             public string Narrative { get; set; } = null!;
             public string Status { get; set; } = null!;
+            public DateTime? VerifiedAtUtc { get; set; }
+            public int? VerifiedByOfficerId { get; set; }
+            public DateTime? ArchivedAtUtc { get; set; }
+            public string? StatusBeforeArchive { get; set; }
+            public BlotterCoordinatesDTO? Coordinates { get; set; }
         }
 
         public class CreateBlotterRecordDTO : IValidatableObject
@@ -29,6 +34,7 @@ namespace BlotterSync.DTOs
             public int? RespondentId { get; set; }
 
             public DateTime IncidentDate { get; set; }
+            public BlotterCoordinatesDTO? Coordinates { get; set; }
 
             [Required]
             [StringLength(255)]
@@ -45,9 +51,13 @@ namespace BlotterSync.DTOs
             }
         }
 
+        public sealed record BlotterCoordinatesDTO(
+            [Required, Range(-90d, 90d)] double? Latitude,
+            [Required, Range(-180d, 180d)] double? Longitude);
+
         public class UpdateBlotterRecordDTO
         {
-            [Required]
+            [Required, StringLength(12000)]
             public string Narrative { get; set; } = null!;
 
             [Required]

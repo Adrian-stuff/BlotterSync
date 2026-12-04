@@ -1,10 +1,14 @@
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using BlotterSync.Agent;
+using BlotterSync.Audit;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Text;
 using BlotterSync.Models;
+using BlotterSync.Mediation;
 using BlotterSync.Profiles;
+using BlotterSync.PublicAnalytics;
+using BlotterSync.ResidentIntake;
 using BlotterSync.Sync;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
@@ -107,6 +111,15 @@ builder.Services.AddAuthentication(options =>
         OnTokenValidated = async context =>
         {
             var principal = context.Principal;
+            if (principal?.HasClaim(ResidentIntakeController.AccountTypeClaim, ResidentIntakeController.ResidentAccountType) == true)
+            {
+                if (!Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out _))
+                {
+                    context.Fail("Invalid resident identity.");
+                }
+                return;
+            }
+
             var role = principal?.FindFirstValue(ClaimTypes.Role);
             if (!int.TryParse(principal?.FindFirstValue(ClaimTypes.NameIdentifier), out var officerId))
             {
@@ -127,7 +140,18 @@ builder.Services.AddAuthentication(options =>
     };
 });
 
+builder.Services.AddScoped<BlotterRecordStorage>();
+builder.Services.AddScoped<AnnouncementStorage>();
+builder.Services.AddScoped<MediationStorage>();
 builder.Services.AddScoped<IPasswordHasher<Officer>, PasswordHasher<Officer>>();
+builder.Services.AddScoped<IPasswordHasher<ResidentProfile>, PasswordHasher<ResidentProfile>>();
+
+var residentIntakePath = Path.GetFullPath(
+    builder.Configuration["ResidentIntake:DatabasePath"] ?? "App_Data/resident-intake.db",
+    builder.Environment.ContentRootPath);
+Directory.CreateDirectory(Path.GetDirectoryName(residentIntakePath)!);
+builder.Services.AddDbContext<ResidentIntakeDbContext>(options => options.UseSqlite(
+    new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = residentIntakePath, ForeignKeys = true }.ConnectionString));
 
 var agentPath = Path.Combine(builder.Environment.ContentRootPath, "App_Data", demoEnabled ? "agent-demo.db" : "agent-runs.db");
 Directory.CreateDirectory(Path.GetDirectoryName(agentPath)!);
@@ -137,13 +161,35 @@ builder.Services.AddScoped<AgentHarness>();
 builder.Services.AddHttpClient<OpenAiAgent>(client => client.Timeout = TimeSpan.FromSeconds(55));
 builder.Services.AddRateLimiter(options => {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("resident-onboarding", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     options.AddPolicy("agent", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "anonymous",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 6, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 builder.Services.AddAuthorization(options =>
-    options.AddPolicy("BlotterStaff", policy => policy.RequireRole("Officer", "Admin")));
-builder.Services.AddControllers();
+{
+    options.AddPolicy("BlotterStaff", policy => policy.RequireRole("Officer", "Admin"));
+    options.AddPolicy("StaffAccount", policy => policy.RequireAuthenticatedUser().RequireAssertion(context =>
+        !context.User.HasClaim(ResidentIntakeController.AccountTypeClaim, ResidentIntakeController.ResidentAccountType)));
+    options.AddPolicy("ResidentAccount", policy => policy.RequireClaim(
+        ResidentIntakeController.AccountTypeClaim, ResidentIntakeController.ResidentAccountType));
+});
+var administrativeAuditPath = Path.GetFullPath(
+    builder.Configuration["AdministrativeAudit:DatabasePath"] ?? "App_Data/administrative-audit.db",
+    builder.Environment.ContentRootPath);
+Directory.CreateDirectory(Path.GetDirectoryName(administrativeAuditPath)!);
+builder.Services.AddDbContext<AdministrativeAuditStore>(options => options.UseSqlite(
+    new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = administrativeAuditPath }.ConnectionString));
+builder.Services.AddSingleton(PublicAnalyticsPolicy.Load(builder.Configuration, demoEnabled));
+var publicAnalyticsPath = Path.GetFullPath(
+    builder.Configuration["PublicAnalytics:DatabasePath"] ?? "App_Data/public-analytics.db",
+    builder.Environment.ContentRootPath);
+Directory.CreateDirectory(Path.GetDirectoryName(publicAnalyticsPath)!);
+builder.Services.AddDbContext<PublicAnalyticsStore>(options => options.UseSqlite(
+    new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = publicAnalyticsPath }.ConnectionString));
+builder.Services.AddControllers(options => options.Filters.Add<AdministrativeAuditFilter>());
 builder.Services.AddEndpointsApiExplorer();
 
 builder.Services.AddSwaggerGen(c =>
@@ -170,6 +216,14 @@ builder.Services.AddSwaggerGen(c =>
 });
 
 var app = builder.Build();
+
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var residentIntake = scope.ServiceProvider.GetRequiredService<ResidentIntakeDbContext>();
+    await residentIntake.InitializeAsync();
+    await scope.ServiceProvider.GetRequiredService<AdministrativeAuditStore>().InitializeAsync();
+    await scope.ServiceProvider.GetRequiredService<PublicAnalyticsStore>().InitializeAsync();
+}
 
 if (app.Environment.IsDevelopment())
 {
@@ -274,6 +328,15 @@ using (var scope = app.Services.CreateScope())
     await audit.InitializeAsync();
     await audit.Runs.Where(r => r.Status == "running").ExecuteUpdateAsync(set => set
         .SetProperty(r => r.Status, "cancelled").SetProperty(r => r.Error, "The server restarted before this run finished. Please retry."));
+}
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    await scope.ServiceProvider.GetRequiredService<BlotterRecordStorage>().InitializeAsync();
+    if (!isPostgreSql)
+    {
+        await scope.ServiceProvider.GetRequiredService<AnnouncementStorage>().InitializeAsync();
+    }
+    await scope.ServiceProvider.GetRequiredService<MediationStorage>().InitializeAsync();
 }
 if (demoEnabled) await DemoData.SeedAsync(app.Services);
 

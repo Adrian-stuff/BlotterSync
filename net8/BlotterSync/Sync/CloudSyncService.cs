@@ -59,6 +59,7 @@ public class CloudSyncService : BackgroundService
         {
             var local = scope.ServiceProvider.GetRequiredService<LocalBlotterSyncContext>();
             await local.Database.EnsureCreatedAsync(cancellationToken);
+            await scope.ServiceProvider.GetRequiredService<AnnouncementStorage>().InitializeAsync();
             await local.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", cancellationToken);
             _status.Bootstrapped = await local.SyncState.AnyAsync(s => s.Key == BootstrappedKey, cancellationToken);
         }

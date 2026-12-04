@@ -33,6 +33,9 @@ namespace BlotterSync.Migrations
                     b.Property<DateTime>("DatePosted")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<DateTime?>("ExpiresAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
@@ -42,6 +45,15 @@ namespace BlotterSync.Migrations
 
                     b.Property<int>("PostedByOfficerId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Severity")
+                        .HasMaxLength(15)
+                        .HasColumnType("character varying(15)");
+
+                    b.Property<string>("Stage")
+                        .IsConcurrencyToken()
+                        .HasMaxLength(15)
+                        .HasColumnType("character varying(15)");
 
                     b.HasKey("Id");
 

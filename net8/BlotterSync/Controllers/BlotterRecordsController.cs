@@ -1,4 +1,6 @@
-﻿using System.Security.Claims;
+using BlotterSync.Audit;
+using System.Data;
+using System.Security.Claims;
 using System.Text;
 using AutoMapper;
 using BlotterSync.DTOs;
@@ -6,6 +8,7 @@ using BlotterSync.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using static BlotterSync.DTOs.BlotterRecordDTOs;
 
 namespace BlotterSync.Controllers
@@ -17,18 +20,26 @@ namespace BlotterSync.Controllers
     {
         private readonly BlotterSyncContext _context;
         private readonly IMapper _mapper;
+        private readonly BlotterRecordStorage _storage;
 
-        public BlotterRecordsController(BlotterSyncContext context, IMapper mapper)
+        public BlotterRecordsController(BlotterSyncContext context, IMapper mapper, BlotterRecordStorage storage)
         {
             _context = context;
             _mapper = mapper;
+            _storage = storage;
         }
 
+        [AuditOperation("Read", "BlotterRecord")]
         [HttpGet]
         public async Task<ActionResult<IEnumerable<BlotterRecordDTO>>> GetBlotterRecords(
             [FromQuery] string? searchStatus,
             [FromQuery] string? searchLocation,
-            [FromQuery] bool includeArchived = false)
+            [FromQuery] bool includeArchived = false,
+            [FromQuery] string? trackingNumber = null,
+            [FromQuery] int? categoryId = null,
+            [FromQuery] DateTimeOffset? incidentFrom = null,
+            [FromQuery] DateTimeOffset? incidentBefore = null,
+            [FromQuery] bool? verified = null)
         {
             var query = AccessibleRecords();
             if (!includeArchived)
@@ -46,7 +57,38 @@ namespace BlotterSync.Controllers
                 query = query.Where(b => b.Location.Contains(searchLocation));
             }
 
-            var records = await query.OrderByDescending(b => b.IncidentDate).ToListAsync();
+            if (incidentFrom.HasValue && incidentBefore.HasValue && incidentFrom >= incidentBefore)
+            {
+                return BadRequest("The incident start must precede the exclusive end.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(trackingNumber))
+            {
+                query = query.Where(b => b.TrackingNumber == trackingNumber.Trim());
+            }
+
+            if (categoryId.HasValue)
+            {
+                query = query.Where(b => b.CategoryId == categoryId.Value);
+            }
+
+            if (incidentFrom is { } from)
+            {
+                query = query.Where(b => b.IncidentDate >= from.UtcDateTime);
+            }
+
+            if (incidentBefore is { } before)
+            {
+                query = query.Where(b => b.IncidentDate < before.UtcDateTime);
+            }
+
+            if (verified.HasValue)
+            {
+                query = query.Where(b => (b.Details != null && b.Details.VerifiedAtUtc != null) == verified.Value);
+            }
+
+            var records = await query.AsNoTracking().Include(b => b.Details)
+                .OrderByDescending(b => b.IncidentDate).ThenByDescending(b => b.RecordId).ToListAsync();
             return Ok(_mapper.Map<IEnumerable<BlotterRecordDTO>>(records));
         }
 
@@ -55,20 +97,27 @@ namespace BlotterSync.Controllers
         public IActionResult GetPublicBlotterData()
             => Problem(statusCode: StatusCodes.Status410Gone, title: "Public incident data is unavailable.");
 
+        [AuditOperation("Read", "BlotterRecord", "id")]
         [HttpGet("{id:int}")]
         public async Task<ActionResult<BlotterRecordDTO>> GetBlotterRecord(int id)
         {
-            var record = await AccessibleRecords().FirstOrDefaultAsync(b => b.RecordId == id);
+            var record = await AccessibleRecords().AsNoTracking().Include(b => b.Details).FirstOrDefaultAsync(b => b.RecordId == id);
 
             if (record == null)
             {
                 return NotFound();
             }
 
-            return Ok(_mapper.Map<BlotterRecordDTO>(record));
+            var response = _mapper.Map<BlotterRecordDTO>(record);
+            if (record.Details is { Latitude: double latitude, Longitude: double longitude })
+            {
+                response.Coordinates = new BlotterCoordinatesDTO(latitude, longitude);
+            }
+            return Ok(response);
         }
 
         [Authorize(Roles = "Admin")]
+        [AuditOperation("Export", "BlotterRecord")]
         [HttpGet("Export")]
         public async Task<IActionResult> ExportBlotterRecordsToCSV([FromQuery] bool includeArchived = false)
         {
@@ -100,8 +149,9 @@ namespace BlotterSync.Controllers
             return File(csvBytes, "text/csv", $"Malanday_BlotterReport_{DateTime.UtcNow:yyyyMMdd}.csv");
         }
 
+        [AuditOperation("Create", "BlotterRecord", ResultId = "RecordId")]
         [HttpPost]
-        public async Task<ActionResult<BlotterRecordDTO>> CreateBlotterRecord([FromBody] CreateBlotterRecordDTO createDto)
+        public async Task<ActionResult<BlotterRecordDTO>> CreateBlotterRecord([FromBody] CreateBlotterRecordDTO createDto, CancellationToken ct)
         {
             var referenceError = await ValidateReferencesAsync(createDto);
             if (referenceError != null)
@@ -116,18 +166,19 @@ namespace BlotterSync.Controllers
             blotterRecord.ReportedDate = DateTime.UtcNow;
             blotterRecord.Status = "Pending";
 
-            _context.BlotterRecords.Add(blotterRecord);
-            await _context.SaveChangesAsync();
+            await _storage.InsertAsync(blotterRecord, createDto.Coordinates, ct);
 
             var returnDto = _mapper.Map<BlotterRecordDTO>(blotterRecord);
 
             return CreatedAtAction(nameof(GetBlotterRecord), new { id = blotterRecord.RecordId }, returnDto);
         }
 
+        [AuditOperation("Update", "BlotterRecord", "id")]
         [HttpPut("{id:int}")]
-        public async Task<IActionResult> UpdateBlotterRecord(int id, [FromBody] UpdateBlotterRecordDTO updateDto)
+        public async Task<IActionResult> UpdateBlotterRecord(int id, [FromBody] UpdateBlotterRecordDTO updateDto, CancellationToken ct)
         {
-            var existingRecord = await AccessibleRecords().FirstOrDefaultAsync(b => b.RecordId == id);
+            await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            var existingRecord = await AccessibleRecords().Include(b => b.Details).FirstOrDefaultAsync(b => b.RecordId == id, ct);
             if (existingRecord == null)
             {
                 return NotFound();
@@ -138,6 +189,12 @@ namespace BlotterSync.Controllers
                 return Conflict("Archived blotter records cannot be updated.");
             }
 
+            if (existingRecord.Narrative != updateDto.Narrative && existingRecord.Details is { } details)
+            {
+                details.VerifiedAtUtc = null;
+                details.VerifiedByOfficerId = null;
+            }
+
             _mapper.Map(updateDto, existingRecord);
 
             if (existingRecord.Status == "Resolved" && existingRecord.ResolutionDate == null)
@@ -145,14 +202,43 @@ namespace BlotterSync.Controllers
                 existingRecord.ResolutionDate = DateTime.UtcNow;
             }
 
-            return await SaveRecordChangeAsync();
+            return await SaveRecordChangeAsync(transaction, ct);
         }
 
+        [AuditOperation("Verify", "BlotterRecord", "id")]
+        [HttpPost("{id:int}/Verify")]
+        public async Task<IActionResult> VerifyBlotterRecord(int id, CancellationToken ct)
+        {
+            await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            var record = await AccessibleRecords().Include(b => b.Details).FirstOrDefaultAsync(b => b.RecordId == id, ct);
+            if (record == null)
+            {
+                return NotFound();
+            }
+
+            if (record.Status == BlotterRecord.ArchivedStatus)
+            {
+                return Conflict("Archived blotter records cannot be verified.");
+            }
+
+            var details = record.Details ??= new BlotterRecordDetails();
+            if (details.VerifiedAtUtc != null)
+            {
+                return NoContent();
+            }
+
+            details.VerifiedAtUtc = DateTime.UtcNow;
+            details.VerifiedByOfficerId = GetCurrentOfficerId();
+            return await SaveRecordChangeAsync(transaction, ct);
+        }
+
+        [AuditOperation("Archive", "BlotterRecord", "id")]
         [HttpPost("{id:int}/Archive")]
         [HttpDelete("{id:int}")]
-        public async Task<IActionResult> ArchiveBlotterRecord(int id)
+        public async Task<IActionResult> ArchiveBlotterRecord(int id, CancellationToken ct)
         {
-            var record = await AccessibleRecords().FirstOrDefaultAsync(b => b.RecordId == id);
+            await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            var record = await AccessibleRecords().Include(b => b.Details).FirstOrDefaultAsync(b => b.RecordId == id, ct);
             if (record == null)
             {
                 return NotFound();
@@ -163,15 +249,19 @@ namespace BlotterSync.Controllers
                 return NoContent();
             }
 
+            var details = record.Details ??= new BlotterRecordDetails();
+            details.ArchivedAtUtc = DateTime.UtcNow;
+            details.StatusBeforeArchive = record.Status;
             record.Status = BlotterRecord.ArchivedStatus;
-            return await SaveRecordChangeAsync();
+            return await SaveRecordChangeAsync(transaction, ct);
         }
 
-        private async Task<IActionResult> SaveRecordChangeAsync()
+        private async Task<IActionResult> SaveRecordChangeAsync(IDbContextTransaction transaction, CancellationToken ct)
         {
             try
             {
-                await _context.SaveChangesAsync();
+                await _context.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
                 return NoContent();
             }
             catch (DbUpdateConcurrencyException)

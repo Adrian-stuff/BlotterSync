@@ -27,6 +27,8 @@ jobs:
           export Jwt__Key=$(openssl rand -base64 48)
           export DatabaseProvider=SQLite Database__EnsureCreated=true
           export ConnectionStrings__LocalConnection="Data Source=$smoke_dir/smoke.db"
+          export ResidentIntake__DatabasePath="$smoke_dir/resident-intake.db"
+          export AdministrativeAudit__DatabasePath="$smoke_dir/administrative-audit.db"
           dotnet run --project net8/BlotterSync/BlotterSync.csproj --configuration Release --no-build --no-launch-profile --urls http://127.0.0.1:5180 --environment Development > /tmp/blottersync-smoke.log 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
@@ -42,4 +44,4 @@ jobs:
             cat /tmp/blottersync-smoke.log
             exit 1
           fi
-          python3 scripts/smoke-test.py http://127.0.0.1:5180 "$smoke_dir/smoke.db"
+          python3 scripts/smoke-test.py http://127.0.0.1:5180 "$smoke_dir/smoke.db" "$smoke_dir/resident-intake.db" "$smoke_dir/administrative-audit.db"

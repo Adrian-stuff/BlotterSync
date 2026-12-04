@@ -31,6 +31,7 @@ public partial class BlotterRecord
 
     public int? RespondentId { get; set; }
 
+    public BlotterRecordDetails? Details { get; set; }
     public virtual Category Category { get; set; } = null!;
 
     public virtual Resident? Complainant { get; set; }

@@ -1,4 +1,5 @@
-﻿using AutoMapper;
+﻿using BlotterSync.Audit;
+using AutoMapper;
 using BlotterSync.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -21,6 +22,7 @@ namespace BlotterSync.Controllers
             _mapper = mapper;
         }
 
+        [AuditOperation("Read", "Resident")]
         [HttpGet]
         public async Task<ActionResult<IEnumerable<ResidentDTO>>> SearchResidents([FromQuery] string? searchName)
         {
@@ -35,6 +37,7 @@ namespace BlotterSync.Controllers
             return Ok(_mapper.Map<IEnumerable<ResidentDTO>>(residents));
         }
 
+        [AuditOperation("Read", "Resident", "id")]
         [HttpGet("{id:int}")]
         public async Task<ActionResult<ResidentDTO>> GetResident(int id)
         {
@@ -48,6 +51,7 @@ namespace BlotterSync.Controllers
             return Ok(_mapper.Map<ResidentDTO>(resident));
         }
 
+        [AuditOperation("Create", "Resident", ResultId = "ResidentId")]
         [HttpPost]
         public async Task<ActionResult<ResidentDTO>> CreateResident([FromBody] CreateResidentDTO createDto)
         {
@@ -61,6 +65,7 @@ namespace BlotterSync.Controllers
             return CreatedAtAction(nameof(GetResident), new { id = resident.ResidentId }, returnDto);
         }
 
+        [AuditOperation("Update", "Resident", "id")]
         [HttpPut("{id:int}")]
         public async Task<IActionResult> UpdateResident(int id, [FromBody] CreateResidentDTO updateDto)
         {

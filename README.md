@@ -57,13 +57,41 @@ The seeded demo officer signs in through the Development-only demo button. Exist
 
 The retained backend cannot run in the Sites Cloudflare Worker runtime. This deliverable runs locally; production hosting must be configured separately.
 
+## Resident onboarding and incident intake
+
+Residents use POST /api/resident/register and POST /api/resident/login. New profiles start Pending and can read their own profile status at GET /api/resident/profile. Only an approved profile can submit through POST /api/resident/incident-reports. The API returns a submission receipt and stores the report separately from formal blotters. See [resident intake API contracts](docs/RESIDENT_INTAKE_API.md) for the resident receipt and administrator review and conversion endpoints. Staff continue to use their existing onboarding and login endpoints.
+
+The proposal does not define acceptable proof of residency, who may review or reverse an approval, who may view verification evidence, or how long evidence may be retained. BlotterSync does not accept evidence uploads or expose an approval route until those decisions are made. The smoke test sets approval only in its disposable SQLite fixture.
+
+Resident profiles and submissions are stored in the server's private App_Data/resident-intake.db file by default. Set ResidentIntake__DatabasePath to use a different private path. Include it in backup and restore procedures. This store is separate from the staff resident directory and the PostgreSQL sync outbox.
+
+## Safety advisories
+
+The dashboard's administrator-only Safety advisories panel saves drafts, marks them reviewed, and publishes them. The API is POST /api/Announcements for a draft and PUT /api/Announcements/{id} for edits. Supply a message, a severity of Info, Warning, or Critical, and a future expiresAtUtc. POST /api/Announcements/{id}/Review and POST /api/Announcements/{id}/Publish advance the workflow. GET /api/Announcements/Manage shows administrative status.
+
+The public endpoints GET /api/Announcements/Active and GET /api/Announcements/Published return the message, publication time, severity, and expiry for active, published advisories only. Active returns the latest advisory or 404. Published returns up to 100 current advisories. Previously published active announcements keep their visibility, with Info severity and no automatic expiry when the legacy row has no expiry. Apply the AdvisoryPublicationWorkflow EF migration before running this version with PostgreSQL synchronization so the database advisory view enforces the same visibility rules.
+
+## Emergency hotline directory
+
+The public kiosk reads GET /api/emergency-hotlines. In Development demo mode, the API returns labeled fictional contacts in the reserved 555-0100 to 555-0199 range. The live directory starts empty. To publish a contact, provision it through server configuration after Barangay Malanday confirms the agency, category, availability, and dialable number.
+
+Configure entries under EmergencyHotlines:Contacts. Environment variables use indexed names such as EmergencyHotlines__Contacts__0__Agency, with corresponding Category, Availability, PhoneNumber, SortOrder, and Approved fields. Set Approved to true only after barangay sign-off. PhoneNumber accepts an international number with a leading plus or a 3–6 digit short service code. SortOrder is ascending, with category and agency breaking ties. An invalid or unapproved entry never produces a public call link.
+
+## Administrative audit
+
+Authenticated administrative casework writes a start and outcome event to a private SQLite database at App_Data/administrative-audit.db. Set AdministrativeAudit__DatabasePath to use another private path, and include this file in the server's backups. The event pair is linked by an operation ID. It records the staff ID, operation, resource, target record ID or collection, UTC timestamp, and action outcome. CSV export outcomes refer to generating the response. No request body, query text, response body, credential, or case narrative is stored in these events.
+
+This log covers authorized staff actions on blotters, the resident directory, intake, mediation, AI run records, and administrative publishing, provisioning and sync. Public and unauthenticated calls are excluded. The application exposes no audit mutation route. Database triggers reject updates, deletes, and ID replacement. The operator responsible for the database file still controls the file and its schema.
+
+A start event is saved before the action is invoked. An outcome is appended afterward. The two databases do not share a transaction. If the process stops or the audit disk becomes unavailable after the operation starts, a start event without a matching outcome identifies an operation that needs reconciliation.
+
 ## Verification
 
 ```sh
 dotnet test BlotterSync.Tests/BlotterSync.Tests.csproj
 node --check net8/BlotterSync/wwwroot/workspace.js
-# With the Development demo server running on port 5180 and ConnectionStrings__LocalConnection pointing to the same fresh SQLite file:
-python3 scripts/smoke-test.py http://127.0.0.1:5180 /path/to/disposable-smoke.db
+# With the Development demo server on port 5180 and all three SQLite paths configured for a fresh test fixture:
+python3 scripts/smoke-test.py http://127.0.0.1:5180 /path/to/disposable-smoke.db /path/to/disposable-resident-intake.db /path/to/disposable-administrative-audit.db
 ```
 
 The HTTP smoke script first verifies demo mode, creates synthetic test accounts/records in that development database, and checks authentication, isolation, immutable reviews, drafts and explicit filing. Tests never require a cloud database or model key.

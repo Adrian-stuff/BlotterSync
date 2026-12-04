@@ -19,6 +19,13 @@ INSERT INTO public."Announcements" ("Id", "Message", "DatePosted", "PostedByOffi
 VALUES
     (900001, 'Synthetic active advisory', TIMESTAMP '2026-01-01', 900001, true),
     (900002, 'Synthetic inactive advisory', TIMESTAMP '2026-01-01', 900001, false);
+INSERT INTO public."Announcements"
+    ("Id", "Message", "DatePosted", "PostedByOfficerId", "IsActive", "Stage", "Severity", "ExpiresAtUtc")
+VALUES
+    (900003, 'Synthetic draft advisory', TIMESTAMP '2026-01-01', 900001, true, 'Draft', 'Info', (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + INTERVAL '1 hour'),
+    (900004, 'Synthetic reviewed advisory', TIMESTAMP '2026-01-01', 900001, true, 'Reviewed', 'Warning', (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + INTERVAL '1 hour'),
+    (900005, 'Synthetic expired advisory', TIMESTAMP '2026-01-01', 900001, true, 'Published', 'Critical', (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - INTERVAL '1 hour'),
+    (900006, 'Synthetic published advisory', TIMESTAMP '2026-01-01', 900001, true, 'Published', 'Critical', (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + INTERVAL '1 hour');
 DO $constraints$
 BEGIN
     IF (SELECT count(*) FROM public."BlotterRecords" WHERE "RecordId" IN (900001, 900002)) <> 2 THEN
@@ -129,7 +136,9 @@ DECLARE
     relation text;
 BEGIN
     IF NOT EXISTS (SELECT FROM blottersync_public.active_advisories WHERE message = 'Synthetic active advisory')
-        OR EXISTS (SELECT FROM blottersync_public.active_advisories WHERE message = 'Synthetic inactive advisory') THEN
+        OR NOT EXISTS (SELECT FROM blottersync_public.active_advisories WHERE message = 'Synthetic published advisory')
+        OR EXISTS (SELECT FROM blottersync_public.active_advisories WHERE message IN
+            ('Synthetic inactive advisory', 'Synthetic draft advisory', 'Synthetic reviewed advisory', 'Synthetic expired advisory')) THEN
         RAISE EXCEPTION 'Public advisory visibility is wrong';
     END IF;
 

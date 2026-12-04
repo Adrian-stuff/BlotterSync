@@ -17,6 +17,7 @@ public static class DatabaseConnection
         var builder = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(
             string.IsNullOrWhiteSpace(configured) ? "Data Source=App_Data/blottersync-local.db" : configured);
 
+        builder.ForeignKeys = true;
         if (!Path.IsPathRooted(builder.DataSource))
         {
             builder.DataSource = Path.Combine(contentRootPath, builder.DataSource);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore;
+using BlotterSync.Mediation;
 
 namespace BlotterSync.Models;
 
@@ -138,14 +139,45 @@ public partial class BlotterSyncContext : DbContext
             entity.Property(e => e.LastName).HasMaxLength(100);
         });
 
+        modelBuilder.Entity<Announcement>(entity =>
+        {
+            entity.Property(e => e.Stage).HasMaxLength(15).IsConcurrencyToken();
+            entity.Property(e => e.Severity).HasMaxLength(15);
+        });
+
         if (isPostgreSql)
         {
             modelBuilder.Entity<Announcement>(entity =>
             {
                 entity.Property(e => e.DatePosted).HasColumnType("timestamp without time zone");
+                entity.Property(e => e.ExpiresAtUtc).HasColumnType("timestamp without time zone");
                 entity.HasOne<Officer>().WithMany()
                     .HasForeignKey(e => e.PostedByOfficerId)
                     .OnDelete(DeleteBehavior.NoAction);
+            });
+        }
+
+        if (isPostgreSql)
+        {
+            modelBuilder.Ignore<BlotterRecordDetails>();
+            modelBuilder.Entity<BlotterRecord>().Ignore(record => record.Details);
+        }
+        else
+        {
+            MediationStorage.Configure(modelBuilder);
+            modelBuilder.Entity<BlotterRecordDetails>(details =>
+            {
+                details.ToTable("BlotterRecordDetails", table => table.HasCheckConstraint(
+                    "CK_BlotterRecordDetails_Coordinates",
+                    """
+                    ("Latitude" IS NULL AND "Longitude" IS NULL)
+                    OR ("Latitude" IS NOT NULL AND "Longitude" IS NOT NULL
+                        AND "Latitude" BETWEEN -90 AND 90 AND "Longitude" BETWEEN -180 AND 180)
+                    """));
+                details.HasKey(row => row.RecordId);
+                details.Property(row => row.StatusBeforeArchive).HasMaxLength(50);
+                details.HasOne(row => row.Record).WithOne(record => record.Details)
+                    .HasForeignKey<BlotterRecordDetails>(row => row.RecordId).OnDelete(DeleteBehavior.Cascade);
             });
         }
 

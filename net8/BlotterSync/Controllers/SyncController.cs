@@ -1,3 +1,4 @@
+using BlotterSync.Audit;
 using BlotterSync.Sync;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -45,6 +46,7 @@ namespace BlotterSync.Controllers
         }
 
         [Authorize(Roles = "Admin")]
+        [AuditOperation("Read", "SyncOutbox")]
         [HttpGet("Failed")]
         public async Task<IActionResult> GetFailed()
         {
@@ -61,6 +63,7 @@ namespace BlotterSync.Controllers
         }
 
         [Authorize(Roles = "Admin")]
+        [AuditOperation("Update", "SyncOutbox")]
         [HttpPost("RetryFailed")]
         public async Task<IActionResult> RetryFailed()
         {

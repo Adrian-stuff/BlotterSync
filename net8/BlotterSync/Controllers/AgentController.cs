@@ -1,3 +1,4 @@
+using BlotterSync.Audit;
 using System.Security.Claims;
 using BlotterSync.Agent;
 using Microsoft.AspNetCore.Authorization;
@@ -17,6 +18,7 @@ public sealed class AgentController(AgentHarness harness, AgentStore store, Open
         description = model.Enabled ? "AI connected. Drafts require your review." : "Local assistance. Connect a server API key to enable AI summaries.",
         maxTurns = 4, timeoutSeconds = 60 });
 
+    [AuditOperation("Create", "AgentRun", ResultId = "Id")]
     [HttpPost("runs"), EnableRateLimiting("agent")]
     public async Task<IActionResult> Run(AgentRequest request, CancellationToken ct)
     {
@@ -24,11 +26,13 @@ public sealed class AgentController(AgentHarness harness, AgentStore store, Open
         catch (AgentFailure ex) { return BadRequest(new { error = ex.Message }); }
     }
 
+    [AuditOperation("Read", "AgentRun")]
     [HttpGet("runs")]
     public async Task<IActionResult> Runs(CancellationToken ct)
         => Ok((await store.Runs.AsNoTracking().Where(r => r.OfficerId == OfficerId)
             .OrderByDescending(r => r.CreatedAt).Take(50).ToListAsync(ct)).Select(AgentHarness.View));
 
+    [AuditOperation("Read", "AgentRun", "id")]
     [HttpGet("runs/{id}")]
     public async Task<IActionResult> Get(string id, CancellationToken ct)
     {
@@ -36,6 +40,7 @@ public sealed class AgentController(AgentHarness harness, AgentStore store, Open
         return run is null ? NotFound() : Ok(AgentHarness.View(run));
     }
 
+    [AuditOperation("Update", "AgentRun", "id")]
     [HttpPost("runs/{id}/review")]
     public async Task<IActionResult> Review(string id, AgentReview review, CancellationToken ct)
     {

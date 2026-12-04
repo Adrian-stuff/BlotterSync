@@ -1,4 +1,5 @@
-﻿using System.IdentityModel.Tokens.Jwt;
+using BlotterSync.Audit;
+using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using BlotterSync.DTOs;
 using BlotterSync.Models;
@@ -52,7 +53,7 @@ namespace BlotterSync.Controllers
             return user?.ActiveStatus == true ? CreateLoginResponse(user) : NotFound();
         }
 
-        [Authorize]
+        [Authorize(Policy = "StaffAccount")]
         [HttpGet("Me")]
         public async Task<IActionResult> Me([FromServices] IWebHostEnvironment environment)
         {
@@ -102,6 +103,7 @@ namespace BlotterSync.Controllers
         //     return Ok(new { message = "User deleted successfully." });
         // }
         [Authorize(Roles = nameof(UserRole.Admin))]
+        [AuditOperation("Create", "Officer", ResultId = "officerId")]
         [HttpPost("Register")]
         public async Task<IActionResult> Register([FromBody] RegisterDTO registerDto)
         {
@@ -135,7 +137,7 @@ namespace BlotterSync.Controllers
             _context.Officers.Add(newOfficer);
             await _context.SaveChangesAsync();
 
-            return Ok(new { message = "Registration successful. You can now log in." });
+            return Ok(new { message = "Registration successful. You can now log in.", officerId = newOfficer.OfficerId });
         }
 
         private async Task<bool> VerifyPasswordAsync(Officer user, string password)

@@ -215,7 +215,25 @@
                             <li style="padding: 15px; border-bottom: 1px solid #e2e8f0;"><i class="fa-solid fa-check-circle" style="color: var(--success); margin-right: 10px;"></i> <strong>Case Resolved:</strong> Tracking No. BS-20261009-ABC has been closed. (2 hrs ago)</li>
                             <li style="padding: 15px;"><i class="fa-solid fa-server" style="color: var(--accent); margin-right: 10px;"></i> <strong>System Alert:</strong> Weekly automated backup completed successfully. (1 day ago)</li>
                         </ul>
-                        <button id="publishAnnouncement" hidden class="btn-primary" style="margin-top: 15px;" onclick="broadcastAnnouncement()">Post Announcement</button>
+                        <section id="advisoryManager" hidden>
+                            <h3>Safety advisories</h3>
+                            <form id="advisoryDraft">
+                                <label for="advisoryMessage">Message</label>
+                                <textarea id="advisoryMessage" rows="3" maxlength="500" required></textarea>
+                                <label for="advisorySeverity">Severity</label>
+                                <select id="advisorySeverity">
+                                    <option>Info</option>
+                                    <option>Warning</option>
+                                    <option>Critical</option>
+                                </select>
+                                <label for="advisoryExpires">Expires at (local time)</label>
+                                <input id="advisoryExpires" type="datetime-local" required>
+                                <button class="btn-primary" type="submit">Save draft</button>
+                                <button id="cancelAdvisoryEdit" type="button" hidden>Cancel edit</button>
+                            </form>
+                            <p id="advisoryStatus" role="status"></p>
+                            <ul id="advisoryList"></ul>
+                        </section>
                     </div>
                 </div>
             </div>
@@ -292,7 +310,7 @@
         const API_BASE_URL = window.location.origin;
         const token = localStorage.getItem('jwtToken');
         const role = localStorage.getItem('userRole');
-        document.getElementById('publishAnnouncement').hidden = role !== 'Admin';
+        document.getElementById('advisoryManager').hidden = role !== 'Admin';
 
         if (!token) {
             window.location.href = 'index.html';
@@ -483,30 +501,122 @@
             }
         }
 
-        async function broadcastAnnouncement() {
-            const msg = prompt("Enter the Community Announcement to display on the Kiosk:");
-            if (msg && msg.trim()) {
-                try {
-                    const response = await fetch(`${API_BASE_URL}/api/Announcements`, {
-                        method: 'POST',
-                        headers: { 
-                            'Content-Type': 'application/json',
-                            'Authorization': `Bearer ${token}`
-                        },
-                        body: JSON.stringify(msg)
-                    });
+        if (role === 'Admin') {
+            const form = document.getElementById('advisoryDraft');
+            const messageField = document.getElementById('advisoryMessage');
+            const severityField = document.getElementById('advisorySeverity');
+            const expirationField = document.getElementById('advisoryExpires');
+            const cancelEdit = document.getElementById('cancelAdvisoryEdit');
+            const status = document.getElementById('advisoryStatus');
+            const list = document.getElementById('advisoryList');
+            let draftId = null;
 
-                    if (response.ok) {
-                        alert("Announcement successfully saved to database and broadcasted!");
-                    } else if (response.status === 401) {
-                        logout();
-                    } else {
-                        alert("Failed to broadcast announcement.");
+            async function advisoryRequest(path, method = 'GET', body) {
+                const response = await fetch(API_BASE_URL + '/api/Announcements' + path, {
+                    method,
+                    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+                    body: body === undefined ? undefined : JSON.stringify(body)
+                });
+                if (!response.ok) {
+                    const issue = await response.json().catch(() => null);
+                    throw new Error(typeof issue === 'string' ? issue : issue?.title ?? 'Advisory request failed.');
+                }
+                return response.status === 204 ? null : response.json();
+            }
+
+            function resetDraft() {
+                draftId = null;
+                form.reset();
+                cancelEdit.hidden = true;
+            }
+
+            function advisoryButton(label, handler) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'btn-primary';
+                button.textContent = label;
+                button.addEventListener('click', async () => {
+                    button.disabled = true;
+                    try {
+                        await handler();
+                    } catch (error) {
+                        status.textContent = error.message;
+                    } finally {
+                        button.disabled = false;
                     }
-                } catch (error) {
-                    alert("API Connection Error");
+                });
+                return button;
+            }
+
+            async function refreshAdvisories() {
+                const advisories = await advisoryRequest('/Manage');
+                list.replaceChildren();
+                if (advisories.length === 0) {
+                    const empty = document.createElement('li');
+                    empty.textContent = 'No advisories.';
+                    list.append(empty);
+                }
+                for (const advisory of advisories) {
+                    const row = document.createElement('li');
+                    const text = document.createElement('p');
+                    const stage = advisory.stage === 'Published' && !advisory.isActive ? 'Inactive' : advisory.stage;
+                    text.textContent = advisory.severity + ' · ' + stage + ' · ' + advisory.message;
+                    if (advisory.expiresAtUtc) {
+                        text.textContent += ' · Expires ' + new Date(advisory.expiresAtUtc).toLocaleString();
+                    }
+                    row.append(text);
+                    if (advisory.stage === 'Draft') {
+                        row.append(advisoryButton('Edit draft', () => {
+                            draftId = advisory.announcementId;
+                            messageField.value = advisory.message;
+                            severityField.value = advisory.severity;
+                            const date = new Date(advisory.expiresAtUtc);
+                            expirationField.value = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+                                .toISOString().slice(0, 16);
+                            cancelEdit.hidden = false;
+                            messageField.focus();
+                        }));
+                        row.append(advisoryButton('Mark reviewed', async () => {
+                            await advisoryRequest('/' + advisory.announcementId + '/Review', 'POST');
+                            if (draftId === advisory.announcementId) resetDraft();
+                            status.textContent = 'Advisory reviewed.';
+                            await refreshAdvisories();
+                        }));
+                    } else if (advisory.stage === 'Reviewed') {
+                        row.append(advisoryButton('Publish advisory', async () => {
+                            await advisoryRequest('/' + advisory.announcementId + '/Publish', 'POST');
+                            status.textContent = 'Advisory published.';
+                            await refreshAdvisories();
+                        }));
+                    }
+                    list.append(row);
                 }
             }
+
+            cancelEdit.addEventListener('click', resetDraft);
+            form.addEventListener('submit', async event => {
+                event.preventDefault();
+                const saveButton = form.querySelector('[type=submit]');
+                saveButton.disabled = true;
+                try {
+                    const payload = {
+                        message: messageField.value,
+                        severity: severityField.value,
+                        expiresAtUtc: new Date(expirationField.value).toISOString()
+                    };
+                    const path = draftId === null ? '' : '/' + draftId;
+                    await advisoryRequest(path, draftId === null ? 'POST' : 'PUT', payload);
+                    resetDraft();
+                    status.textContent = 'Draft saved.';
+                    await refreshAdvisories();
+                } catch (error) {
+                    status.textContent = error.message;
+                } finally {
+                    saveButton.disabled = false;
+                }
+            });
+
+            refreshAdvisories().catch(error => { status.textContent = error.message; });
         }
 
     </script>
