@@ -3,7 +3,7 @@ import L from 'leaflet';
 import Chart from 'chart.js/auto';
 import 'leaflet/dist/leaflet.css';
 
-const colors = ['#2559ce', '#19756c', '#a14a19', '#596477'];
+const colors = ['#8dccdc', '#8dddaf', '#efb47b', '#e4a9ad'];
 const labelHour = hour => String(hour).padStart(2, '0') + ':00';
 const count = (period, id) => period.cells.find(cell => cell.areaId === id)?.count ?? null;
 
@@ -20,7 +20,7 @@ function AreaMap({ areas, label }) {
       const tip = document.createElement('span');
       tip.textContent = area.label + ' · ' + (area.count ?? 'Withheld');
       L.rectangle([[area.south, area.west], [area.north, area.east]], {
-        color: area.count == null ? '#58677c' : colors[0],
+        color: area.count == null ? '#a5b2bf' : colors[0],
         fillOpacity: area.count == null ? .12 : .22 + .58 * area.count / max,
         weight: 2,
       }).bindTooltip(tip).addTo(group);
@@ -41,7 +41,12 @@ function CountChart({ type, data, label }) {
   useEffect(() => {
     const chart = new Chart(canvas.current, { type, data, options: {
       responsive: true, maintainAspectRatio: false, animation: false,
-      scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
+      color: '#dfe8ef',
+      plugins: { legend: { labels: { color: '#dfe8ef' } } },
+      scales: {
+        x: { ticks: { color: '#a5b2bf' }, grid: { color: '#34414e' } },
+        y: { beginAtZero: true, ticks: { precision: 0, color: '#a5b2bf' }, grid: { color: '#34414e' } },
+      },
     } });
     return () => chart.destroy();
   }, [type, data]);

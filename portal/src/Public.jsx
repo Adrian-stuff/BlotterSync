@@ -1,4 +1,5 @@
-import { Activity, ArrowUpRight, BellRing, FilePenLine, Phone, ShieldCheck } from 'lucide-react';
+import { lazy, Suspense } from 'react';
+import { Activity, ArrowUpRight, Bell, FilePenLine, Phone } from 'lucide-react';
 import { useResource, manilaDate } from './api';
 import { Badge, Link, Page, State } from './ui';
 
@@ -7,7 +8,7 @@ const PublicCharts = lazy(() => import('./Charts').then(module => ({ default: mo
 export function Advisories({ compact = false }) {
   const notices = useResource('Announcements/Published');
   return <State resource={notices} empty="There are no active advisories.">{items =>
-    <ul className="divide-y divide-slate-200">{(compact ? items.slice(0, 2) : items).map((item, index) =>
+    <ul className="advisory-list">{(compact ? items.slice(0, 2) : items).map((item, index) =>
       <li key={item.datePosted + index} className="advisory">
         <div className="flex flex-wrap items-center gap-3"><Badge>{item.severity}</Badge>
           <span className="muted text-sm">{manilaDate(item.datePosted)}</span></div>
@@ -22,9 +23,9 @@ export function Home() {
     <section className="hero" data-enter>
       <div className="wrap hero-grid">
         <div className="hero-copy">
-          <p className="eyebrow"><ShieldCheck size={18} aria-hidden="true" /> Barangay Malanday</p>
-          <h1>Public safety<br />in Malanday</h1>
-          <p className="hero-lead">Read barangay advisories, find emergency contacts, or submit an incident for staff review.</p>
+          <p className="eyebrow">Barangay Malanday</p>
+          <h1>Public safety portal</h1>
+          <p className="hero-lead">Find local emergency contacts or report an incident to the barangay desk.</p>
           <div className="actions">
             <Link to="/hotlines" primary><Phone size={18} aria-hidden="true" /> Find emergency contacts</Link>
             <Link to="/resident"><FilePenLine size={18} aria-hidden="true" /> Report an incident</Link>
@@ -32,8 +33,8 @@ export function Home() {
         </div>
         <div className="app-frame panel" data-moment="safety-board">
           <div className="board-head">
-            <span className="icon-box"><BellRing size={22} aria-hidden="true" /></span>
-            <div><p className="eyebrow">Public safety board</p><h2>Latest advisories</h2></div>
+            <span className="icon-box"><Bell size={18} aria-hidden="true" /></span>
+            <h2>Latest advisories</h2>
           </div>
           <Advisories compact />
           <a href="#/advisories" className="board-link">See all advisories <ArrowUpRight size={18} aria-hidden="true" /></a>
@@ -84,4 +85,3 @@ function Trends() {
     </>}</State>
   </Page>;
 }
-import { lazy, Suspense } from 'react';

@@ -100,7 +100,7 @@ function AdvisoryDesk({ token }) {
       </section>
       <section className="panel"><h2>Advisory history</h2>
         <State resource={records} empty="No advisories have been created.">{items =>
-          <ul className="divide-y divide-slate-200">{items.map(item => <li className="advisory" key={item.announcementId}>
+          <ul className="advisory-list">{items.map(item => <li className="advisory" key={item.announcementId}>
             <div className="flex gap-2"><Badge>{item.stage}</Badge><Badge>{item.severity}</Badge></div>
             <p className="preserve">{item.message}</p>
             {item.expiresAtUtc && <p className="muted">Expires {manilaDate(item.expiresAtUtc)} Manila time</p>}
