@@ -1,0 +1,8 @@
+Seq Scan on "SpatialCoordinates"  (cost=0.00..209.00 rows=36 width=4) (actual rows=36 loops=1)
+  Filter: ("Point" && '0103000020E610000001000000050000000B24287E8C3D5E4052499D8026622D400B24287E8C3D5E40A54E401361632D40B6847CD0B33D5E40A54E401361632D40B6847CD0B33D5E4052499D8026622D400B24287E8C3D5E4052499D8026622D40'::geometry)
+  Rows Removed by Filter: 9964
+  Buffers: shared read=84
+Planning:
+  Buffers: shared hit=53 read=29
+Planning Time: 11.373 ms
+Execution Time: 1.871 ms

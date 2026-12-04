@@ -1,0 +1,10 @@
+Limit  (cost=0.27..32.55 rows=100 width=48) (actual rows=100 loops=1)
+  Buffers: shared read=9
+  ->  Index Scan using benchmark_advisory_feed on "Announcements"  (cost=0.27..69.35 rows=214 width=48) (actual rows=100 loops=1)
+        Filter: (("ExpiresAtUtc" IS NULL) OR ("ExpiresAtUtc" > '2025-12-15 00:00:00'::timestamp without time zone))
+        Rows Removed by Filter: 6
+        Buffers: shared read=9
+Planning:
+  Buffers: shared hit=86 read=40
+Planning Time: 5.156 ms
+Execution Time: 0.147 ms

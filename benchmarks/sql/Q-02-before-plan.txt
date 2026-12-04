@@ -1,0 +1,14 @@
+Limit  (cost=63.18..63.43 rows=100 width=48) (actual rows=100 loops=1)
+  Buffers: shared hit=5 read=26
+  ->  Sort  (cost=63.18..63.71 rows=214 width=48) (actual rows=100 loops=1)
+        Sort Key: "DatePosted" DESC, "Id" DESC
+        Sort Method: top-N heapsort  Memory: 49kB
+        Buffers: shared hit=5 read=26
+        ->  Seq Scan on "Announcements"  (cost=0.00..55.00 rows=214 width=48) (actual rows=357 loops=1)
+              Filter: ("IsActive" AND (("Stage" IS NULL) OR (("Stage")::text = 'Published'::text)) AND (("ExpiresAtUtc" IS NULL) OR ("ExpiresAtUtc" > '2025-12-15 00:00:00'::timestamp without time zone)))
+              Rows Removed by Filter: 1643
+              Buffers: shared read=25
+Planning:
+  Buffers: shared hit=70 read=36
+Planning Time: 4.527 ms
+Execution Time: 0.491 ms
