@@ -489,3 +489,6 @@ App_Data/
 
 # Local interface review captures (kept on disk for the handoff)
 .impeccable/review/
+/portal/node_modules/
+/net8/BlotterSync/wwwroot/portal/
+/.taste-skill/

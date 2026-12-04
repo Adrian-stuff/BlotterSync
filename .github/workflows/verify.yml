@@ -20,6 +20,11 @@ jobs:
         run: dotnet test BlotterSync.Tests/BlotterSync.Tests.csproj --configuration Release
       - name: JavaScript syntax
         run: node --check net8/BlotterSync/wwwroot/workspace.js
+      - name: Portal build
+        working-directory: portal
+        run: |
+          npm ci
+          npm run build
       - name: Demo API smoke tests
         shell: bash
         run: |
@@ -34,7 +39,7 @@ jobs:
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
           ready=false
           for attempt in {1..20}; do
-            if curl --fail --silent http://127.0.0.1:5180/workspace.html > /dev/null; then
+            if curl --fail --silent http://127.0.0.1:5180/portal/ > /dev/null; then
               ready=true
               break
             fi

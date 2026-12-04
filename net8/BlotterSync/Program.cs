@@ -348,6 +348,7 @@ if (!app.Environment.IsDevelopment()) app.UseHttpsRedirection();
 var defaults = new DefaultFilesOptions();
 defaults.DefaultFileNames.Clear();
 defaults.DefaultFileNames.Add("workspace.html");
+defaults.DefaultFileNames.Add("index.html");
 app.UseDefaultFiles(defaults);
 app.UseStaticFiles();
 app.UseCors("AllowAll");

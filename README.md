@@ -125,3 +125,16 @@ Set ConnectionStrings__StaffAnalytics to a PostgreSQL login for the same Blotter
 Run POST /api/staff/incident-warehouse/{periodId}/load with an administrator token. It can be invoked manually or by an existing secured scheduler. The job uses the approved reporting configuration and refuses open periods and demo settings. It normalizes incident timestamps to the configured UTC interval and assigns private numeric coordinates to non-overlapping area bounds. Invalid, missing, or out-of-area locations do not produce facts.
 
 The private App_Data/incident-warehouse.db file has AreaDimensions, PeriodDimensions, and IncidentFacts. Facts store only the area ID, period ID, and the permitted count. Null represents both zero and counts below the threshold. A batch replaces its period's facts in one transaction. Corrections to verification, dates, coordinates, or archive status are reflected on the next run. For a move between periods, rerun both periods. Existing area IDs and period IDs cannot redefine their boundaries or change their meaning. A failed load rolls back its partial writes and can be retried with the same period ID. Warehouse corrections do not replace public frozen releases.
+# React portal
+
+Build the portal with `npm --prefix portal ci` and `npm --prefix portal run build`.
+The build outputs to the API's static files directory. Build it before `dotnet publish` to include
+the assets, then open `/portal/` on the API host. The development frontend runs with
+`npm --prefix portal run dev`; set `BLOTTERSYNC_API` to the local API origin if it uses a port other than 5180.
+
+Advisories, emergency contacts, and released incident trends are public. Resident registration and
+sign-in are separate from staff sign-in. Only an approved resident can submit an incident for review.
+Officers work within their assigned blotters. Intake decisions, advisory publication, mediation, and
+exports follow the administrator permissions enforced by the API. Portal sessions are held in memory
+and require signing in again after a full reload. Resident profile approval remains an operator
+workflow until the barangay defines the evidence and reviewer policy.
