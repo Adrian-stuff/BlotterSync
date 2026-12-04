@@ -4,16 +4,19 @@ An offline-capable barangay incident workspace built on ASP.NET Core 8. The AI e
 
 ## Run the development demo
 
-Requires the .NET 8 SDK. From the repository root:
+Requires the .NET 8 SDK. From PowerShell 7 at the repository root, generate a local signing key and start the app:
 
-```sh
-dotnet restore BlotterSync/BlotterSync.csproj
-dotnet run --project BlotterSync/BlotterSync.csproj --launch-profile http
+```powershell
+$jwtSigningKey = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))
+dotnet user-secrets set 'Jwt:Key' $jwtSigningKey --project net8/BlotterSync/BlotterSync.csproj
+Remove-Variable jwtSigningKey
+dotnet restore net8/BlotterSync/BlotterSync.csproj
+dotnet run --project net8/BlotterSync/BlotterSync.csproj --launch-profile http
 ```
 
-Open [the officer workspace](http://localhost:5180/workspace.html) and choose **Explore the demo workspace**. Development demo mode seeds eight synthetic incidents in `BlotterSync/App_Data/blottersync-demo.db`. The demo login endpoint is unavailable outside Development or when `Demo:Enabled` is false. The development JWT signing key is generated per process unless configured, so sign in again after restarting.
+Open [the officer workspace](http://localhost:5180/workspace.html) and choose **Explore the demo workspace**. Development demo mode seeds eight synthetic incidents in `net8/BlotterSync/App_Data/blottersync-demo.db`. The demo login endpoint is unavailable outside Development or when `Demo:Enabled` is false. The app requires a signing key from Jwt__Key or the Development user secret Jwt:Key. The environment variable takes precedence. Use the same key across restarts or sign in again after rotation.
 
-The runtime frontend is in `BlotterSync/wwwroot`; repository-root HTML files are retained upstream snapshots, not the runtime entrypoints. The application serves the workspace at `/`. `/index.html` retains officer login/registration, `/dashboard.html` retains the legacy dashboard, and `/kiosk.html` retains the community kiosk. The `.slnx` came from the upstream repository; the project commands above work directly with .NET 8.
+The runtime frontend is in `net8/BlotterSync/wwwroot`; repository-root HTML files are retained upstream snapshots, not the runtime entrypoints. The application serves the workspace at `/`. `/index.html` retains staff login, `/dashboard.html` retains the legacy dashboard, and `/kiosk.html` retains the community kiosk. The `.slnx` came from the upstream repository; the project commands above work directly with .NET 8.
 
 ## Enable AI
 
@@ -34,17 +37,23 @@ Agent runs have independent per-officer access checks. Administrators can summar
 
 ## Storage and deployment
 
-The default provider is SQLite. The existing Supabase sync remains available: set `DatabaseProvider=PostgreSQL`, configure `ConnectionStrings__DefaultConnection` or `DATABASE_URL`, and disable development demo mode. The API continues to use the local SQLite store and existing outbox sync service. Existing SQL Server configuration is also supported with `DatabaseProvider=SqlServer`.
+The default provider is SQLite. The [PostgreSQL deployment guide](net8/BlotterSync/SUPABASE_INTEGRATION_GUIDE.md) describes the EF migration chain, least-privilege sync login, PostGIS setup, and database verification. The API continues to use the local SQLite store and existing outbox sync service. Existing SQL Server configuration is also supported with `DatabaseProvider=SqlServer`.
 
 For non-demo Development use, set `Demo__Enabled=false` and set `ConnectionStrings__LocalConnection` to your intended local database; the development configuration otherwise selects the demo file. Production uses the main configuration and has no demo login.
 
 Production requires `Jwt__Key` (at least 32 bytes), plus `Jwt__Issuer` and `Jwt__Audience` if changing the defaults. Use a .NET-capable host, HTTPS, and a persistent private volume for `App_Data`. For a production process without a launch profile:
 
 ```sh
-dotnet run --project BlotterSync/BlotterSync.csproj --no-launch-profile --environment Production
+dotnet run --project net8/BlotterSync/BlotterSync.csproj --no-launch-profile --environment Production
 ```
 
-Runs are stored separately in `agent-demo.db` or `agent-runs.db` in `App_Data`; they are not synchronized to Supabase. Both the incident and audit databases must be backed up and access-restricted. Audit outputs and saved original intake notes contain incident text. This first version retains runs until an operator applies a retention policy; it is designed for a single server process. Restart recovery marks unfinished runs as cancelled. A production rollout should define data retention and officer provisioning; the upstream self-registration route remains enabled. The retained AutoMapper dependency also has its own production licensing requirements.
+Runs are stored separately in `agent-demo.db` or `agent-runs.db` in `App_Data`; they are not synchronized to Supabase. Both the incident and audit databases must be backed up and access-restricted. Audit outputs and saved original intake notes contain incident text. This first version retains runs until an operator applies a retention policy; it is designed for a single server process. Restart recovery marks unfinished runs as cancelled. A production rollout should define data retention and review existing staff and administrator accounts. An existing active administrator can provision Officer accounts through POST /api/Auth/Register with an admin bearer token and role Officer. Initial administrator provisioning is an operator task. The retained AutoMapper dependency also has its own production licensing requirements.
+
+### Existing staff and demo credentials
+
+Existing ASP.NET Core Identity password hashes continue to work and are upgraded when Identity requests a rehash. Records with plaintext or invalid password values require an operator-led password reset. A trusted operator should assign a new credential, store only the Identity hash generated by PasswordHasher<Officer>, and update the existing officer row so case and audit ownership stay intact. This change does not rewrite existing databases or provide a public reset endpoint.
+
+The seeded demo officer signs in through the Development-only demo button. Existing demo rows and sample records can stay in place. For a clean demo reset, point a Development demo instance at a new, empty SQLite file and let the app reseed it. Use the existing database path again to return to the original demo data.
 
 The retained backend cannot run in the Sites Cloudflare Worker runtime. This deliverable runs locally; production hosting must be configured separately.
 
@@ -52,9 +61,9 @@ The retained backend cannot run in the Sites Cloudflare Worker runtime. This del
 
 ```sh
 dotnet test BlotterSync.Tests/BlotterSync.Tests.csproj
-node --check BlotterSync/wwwroot/workspace.js
-# With the Development demo server running:
-python3 scripts/smoke-test.py
+node --check net8/BlotterSync/wwwroot/workspace.js
+# With the Development demo server running on port 5180 and ConnectionStrings__LocalConnection pointing to the same fresh SQLite file:
+python3 scripts/smoke-test.py http://127.0.0.1:5180 /path/to/disposable-smoke.db
 ```
 
 The HTTP smoke script first verifies demo mode, creates synthetic test accounts/records in that development database, and checks authentication, isolation, immutable reviews, drafts and explicit filing. Tests never require a cloud database or model key.

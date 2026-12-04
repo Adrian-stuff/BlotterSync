@@ -19,11 +19,15 @@ jobs:
       - name: Harness tests
         run: dotnet test BlotterSync.Tests/BlotterSync.Tests.csproj --configuration Release
       - name: JavaScript syntax
-        run: node --check BlotterSync/wwwroot/workspace.js
+        run: node --check net8/BlotterSync/wwwroot/workspace.js
       - name: Demo API smoke tests
         shell: bash
         run: |
-          dotnet run --project BlotterSync/BlotterSync.csproj --configuration Release --no-build --no-launch-profile --urls http://127.0.0.1:5180 --environment Development > /tmp/blottersync-smoke.log 2>&1 &
+          smoke_dir=$(mktemp -d)
+          export Jwt__Key=$(openssl rand -base64 48)
+          export DatabaseProvider=SQLite Database__EnsureCreated=true
+          export ConnectionStrings__LocalConnection="Data Source=$smoke_dir/smoke.db"
+          dotnet run --project net8/BlotterSync/BlotterSync.csproj --configuration Release --no-build --no-launch-profile --urls http://127.0.0.1:5180 --environment Development > /tmp/blottersync-smoke.log 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
           ready=false
@@ -38,4 +42,4 @@ jobs:
             cat /tmp/blottersync-smoke.log
             exit 1
           fi
-          python3 scripts/smoke-test.py http://127.0.0.1:5180
+          python3 scripts/smoke-test.py http://127.0.0.1:5180 "$smoke_dir/smoke.db"

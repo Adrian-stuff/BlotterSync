@@ -130,7 +130,7 @@ components:
 
 This is a record of the implemented officer interface, preserving the repository's BlotterSync identity. Slate navigation frames a light working canvas; blue identifies actions, while compact type and clear borders support scanning incident records and reviewing source text. The descriptor names the existing surface rather than proposing a new visual world.
 
-The source of truth for this extraction is `BlotterSync/wwwroot/workspace.css`, with component structure and behavior in `workspace.html` and `workspace.js`. This record covers that extension; it does not claim that every legacy route has been migrated to these measurements. The Segoe UI/system stack is inherited product identity.
+The source of truth for this extraction is `net8/BlotterSync/wwwroot/workspace.css`, with component structure and behavior in `workspace.html` and `workspace.js`. This record covers that extension; it does not claim that every legacy route has been migrated to these measurements. The Segoe UI/system stack is inherited product identity.
 
 **Key Characteristics:**
 - Slate navigation, blue actions, white bordered working surfaces.
