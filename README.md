@@ -112,6 +112,12 @@ For synthetic verification run dotnet test BlotterSync.Tests/BlotterSync.Tests.c
 
 Open Incident analytics from the staff dashboard. Officers see assigned blotters and administrators see all assignments. The date filters are inclusive in Manila time and the hour chart includes verified, unarchived records with or without a map point. The density map groups already-linked private PostGIS points into 0.005-degree cells. It reports the mapped subset separately.
 
+Administrators can download a draft monthly PDF from Incident analytics or call
+`GET /api/staff/reports/monthly-incidents/{YYYY-MM}.pdf` with their bearer token.
+The export uses the existing administrator-only export policy and records an audit event for the reporting month.
+It shows daily counts and the monthly total for verified, unarchived blotters by incident date in Asia/Manila.
+An empty month returns a printable zero-count PDF. The official LGU layout remains pending receipt of its template.
+
 Set ConnectionStrings__StaffAnalytics to a PostgreSQL login for the same BlotterSync database that the operational store syncs with. Have the database operator grant the login USAGE on blottersync_private and the PostGIS extension schema, SELECT on blottersync_private."SpatialCoordinates", and a SELECT RLS policy on that table. Do not use an owner login. Existing coordinate links must be populated by the authorized spatial process. The dashboard does not copy private points from SQLite or infer locations from text.
 
 ## Incident warehouse batch job

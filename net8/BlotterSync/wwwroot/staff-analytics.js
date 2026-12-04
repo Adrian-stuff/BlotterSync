@@ -73,3 +73,38 @@ async function loadAnalytics(event) {
 
 form.addEventListener('submit', loadAnalytics);
 loadAnalytics();
+
+const reportForm = document.getElementById('report-filters');
+const reportStatus = document.getElementById('report-status');
+if (token && localStorage.getItem('userRole') === 'Admin') {
+    document.getElementById('monthly-report').hidden = false;
+    reportForm.elements.month.value = today.slice(0, 7);
+}
+
+reportForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const month = reportForm.elements.month.value;
+    const button = reportForm.querySelector('button');
+    button.disabled = true;
+    reportStatus.textContent = 'Preparing report…';
+    try {
+        const response = await fetch('/api/staff/reports/monthly-incidents/' + encodeURIComponent(month) + '.pdf', {
+            headers: { Authorization: 'Bearer ' + token }
+        });
+        if (response.status === 401 || response.status === 403) throw new Error('An administrator account is required.');
+        if (response.status === 400) throw new Error('Choose a valid reporting month.');
+        if (!response.ok) throw new Error('The monthly report is temporarily unavailable.');
+
+        const url = URL.createObjectURL(await response.blob());
+        const download = document.createElement('a');
+        download.href = url;
+        download.download = 'Malanday_IncidentStatistics_' + month + '_Draft.pdf';
+        download.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        reportStatus.textContent = 'Draft PDF ready.';
+    } catch (error) {
+        reportStatus.textContent = error.message;
+    } finally {
+        button.disabled = false;
+    }
+});

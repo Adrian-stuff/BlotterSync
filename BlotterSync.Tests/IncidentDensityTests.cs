@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text;
 using System.Text.Json;
 using BlotterSync.Controllers;
 using BlotterSync.Models;
@@ -14,6 +15,49 @@ namespace BlotterSync.Tests;
 
 public class IncidentDensityTests
 {
+    [Fact]
+    public async Task MonthlyPdfCountsVerifiedIncidentsAcrossManilaMonthBoundaries()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new BlotterSyncContext(new DbContextOptionsBuilder<BlotterSyncContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        db.Categories.Add(new Category { CategoryId = 1, Name = "Synthetic", SeverityLevel = 1 });
+        db.Officers.Add(new Officer { OfficerId = 1, Username = "report-fixture", BadgeNumber = "RF",
+            FirstName = "Synthetic", LastName = "Officer", Role = "Officer", PasswordHash = "fixture" });
+        var start = new DateTime(2026, 1, 31, 16, 0, 0, DateTimeKind.Utc);
+        var end = new DateTime(2026, 2, 28, 16, 0, 0, DateTimeKind.Utc);
+        db.BlotterRecords.AddRange(
+            Create(1, 1, start.AddSeconds(-1)),
+            Create(2, 1, start),
+            Create(3, 1, start.AddMinutes(10)),
+            Create(4, 1, end.AddSeconds(-1)),
+            Create(5, 1, end),
+            Create(6, 1, start, verified: false),
+            Create(7, 1, start, archived: true));
+        await db.SaveChangesAsync();
+        var controller = new MonthlyIncidentReportController(db);
+
+        var result = Assert.IsType<FileContentResult>(await controller.Download("2026-02", default));
+        Assert.Equal("application/pdf", result.ContentType);
+        Assert.Equal("Malanday_IncidentStatistics_2026-02_Draft.pdf", result.FileDownloadName);
+        var contents = Encoding.ASCII.GetString(result.FileContents);
+        Assert.StartsWith("%PDF-", contents);
+        Assert.Contains("(DRAFT FORMAT)", contents);
+        Assert.Contains("470 689 Td (3)", contents);
+        Assert.Contains("(01 Feb 2026) Tj ET\nBT /F1 10 Tf 470 600 Td (2)", contents);
+        Assert.Contains("(28 Feb 2026) Tj ET\nBT /F1 10 Tf 470 168 Td (1)", contents);
+        Assert.DoesNotContain("S-2", contents);
+        Assert.DoesNotContain("Synthetic", contents);
+
+        var empty = Assert.IsType<FileContentResult>(await controller.Download("2026-07", default));
+        var emptyContents = Encoding.ASCII.GetString(empty.FileContents);
+        Assert.Contains("470 689 Td (0)", emptyContents);
+        Assert.Contains("(No verified incidents for this month.)", emptyContents);
+        Assert.Contains("(31 Jul 2026)", emptyContents);
+        Assert.IsType<BadRequestObjectResult>(await controller.Download("2026-13", default));
+    }
+
     [Fact]
     public async Task FiltersUseLocalCalendarAndAssignedAccess()
     {

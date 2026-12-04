@@ -85,6 +85,9 @@ internal sealed class AdministrativeAuditFilter(AdministrativeAuditStore store) 
         string text when Guid.TryParse(text, out var uuid) => uuid.ToString("D"),
         string text when int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) =>
             number.ToString(CultureInfo.InvariantCulture),
+        string text when text.Length == 7 && DateOnly.TryParseExact(text + "-01", "yyyy-MM-dd",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out var month) =>
+            month.ToString("yyyy-MM", CultureInfo.InvariantCulture),
         _ => null
     };
 }

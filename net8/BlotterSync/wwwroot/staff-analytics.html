@@ -11,5 +11,10 @@ body{margin:0;background:#f5f7fa;color:#172a3a;font:16px system-ui}main{max-widt
 <div id="results" hidden><p id="active-filters"></p><p id="coverage"></p><p id="peaks"></p>
 <div id="analytics-layout"><section><h2>Incident density</h2><p id="map-status"></p><div id="density-map" aria-label="Incident counts by grid cell"></div></section>
 <section><h2>Incidents by local hour</h2><canvas id="hours" role="img" aria-label="Incident counts for each local hour"></canvas></section></div></div>
+<section id="monthly-report" hidden>
+<h2>Monthly incident statistics</h2>
+<form id="report-filters"><label>Reporting month (Manila time) <input name="month" type="month" required></label><button>Download draft PDF</button></form>
+<p id="report-status" role="status"></p>
+</section>
 <script src="vendor/leaflet-1.9.4/leaflet.js"></script><script src="vendor/chart.js-4.5.1/chart.umd.min.js"></script><script src="staff-analytics.js"></script>
 </main></body></html>
