@@ -1,6 +1,6 @@
 # BlotterSync conversation log
 
-Three local conversation exports in chronological order within each chat. Credentials and personal contact details are redacted. Raw tool logs and attachment contents are omitted.
+Four local conversation exports in chronological order within each chat. Credentials and personal contact details are redacted. Raw tool logs and attachment contents are omitted.
 
 # # Apply frontend design taste skill
 
@@ -2773,3 +2773,119 @@ I’ll push commit `6f80470` to the existing GitHub branch and verify that it’
 ## # Assistant
 
 Pushed the Codex backend commit [`6f80470`](https://github.com/Asterisk-UI/BlotterSync/commit/6f80470c7bf1169e777d61e079933df82b26c006) to `codex/react-tailwind-layout-check` and verified that the remote branch points to it.
+
+---
+
+# # Agentic harness, prompt log export and agent chat
+
+Chat ID: cca70825-ada3-482f-a992-74f8869a78db
+
+User messages and assistant replies in recorded order, from a Claude Code session. Credentials are redacted. Raw tool logs are omitted.
+
+## # User
+
+improve harness, make sure it is agentic and shows the process like rag, also review if we have a system that can export a chat history or a prompt log for us to review
+
+## # Assistant update
+
+I’ll read the agent harness, its API docs, tests and the workspace UI to see how runs work today.
+
+## # Assistant update
+
+Findings so far: the harness pre-reads the record, then calls the model once (Codex) or a short tool loop (OpenAI); local mode is plain text extraction. Steps are only shown after the run ends, there’s no retrieval step, and there’s no export — the docs say prompts and raw responses are deliberately not stored.
+
+## # Assistant
+
+The harness now runs as a visible step-by-step agent loop with a retrieval step, and there’s a new export for chat history and prompt logs. You didn’t have one before.
+
+**What I found:** the old harness wasn’t really agentic. Codex made one call, OpenAI ran a short tool loop that mostly repeated reads the harness had already done, and local mode just copied the text. Steps only appeared after the run finished, and there was no retrieval step. There was also no way to export runs, and the docs said prompts and raw model responses were deliberately not saved.
+
+**Agent loop** (`AgentHarness.cs`, `AgentTools.cs`, `AgentTrace.cs`)
+
+- **Five phases:** each run goes through plan → read → retrieve → generate → validate. Every step records which phase it’s in, how long it took, how it ended, and (for retrieval) what it found.
+- **Retrieval:** a keyword search (BM25) ranks up to 3 related records from the ones the officer is allowed to see. It skips the record being summarized and other officers’ records. Results are passed to the model as background only; validation still rejects any citation other than the source record. In OpenAI mode the model can also run its own search.
+- **Self-repair:** if a model draft fails validation, the harness sends the error and the bad draft back for one repair attempt. A second failure fails the run.
+- **Local mode:** with no model configured, intake drafts now suggest a category when most of the closest matching records share one.
+
+**Showing the process**
+
+- `POST /api/agent/runs/stream` sends each step as it happens. The assistant panel shows a live timeline instead of a loading bar.
+- Finished drafts show an “Agent process” timeline listing the related records, their scores, and whether a repair happened.
+
+**Export and prompt log**
+
+- Each run saves a prompt log: instructions version and text, the data sent to the model, tool calls and results, the model’s final output (including drafts that failed validation) and errors. Hidden reasoning and raw provider responses are not saved. `AI:PromptLog=false` turns it off.
+- Agent history has **Markdown** and **JSON Lines** export buttons; administrators also get **All officers**. Each draft has **Download log**. API: `GET /api/agent/runs/export` and `GET /api/agent/runs/{id}/export`, audited as exports.
+
+**Verification:** 24 unit tests and 247 smoke checks passed; streaming, export and the workspace UI were checked in a browser in local mode. Not yet tried against a real model. Prompt logs contain incident text, so `agent-runs.db` and exported files need the same protection as the incident database.
+
+## # User
+
+do we have a chatbot interface
+
+## # Assistant
+
+No, there’s no chatbot interface. The workspace has a **Desk assistant panel** with two button-driven workflows: **Prepare incident brief** and **Prepare intake draft**. Each run is one request and one draft that the officer accepts or rejects, with no follow-up turns.
+
+If you want a chatbot, the natural fit is an **officer chat in the workspace** that reuses the read-only tools (read the incident, list categories, search similar records), stays within each officer’s record access, streams its steps like the timeline, cites record numbers and is saved as a run so the export and prompt log cover it. It needs a model (OpenAI or Codex); local mode can only extract text. A resident-facing chat is much riskier and should be limited to FAQs, hotlines and published advisories.
+
+## # User
+
+create a agent chat interfaece
+
+## # Assistant update
+
+Plan: reuse the agent run store so chats get the same steps, prompt log and export for free. Each conversation is a run with `workflow: "chat"`. Each user message runs plan → retrieve → generate (with tools) → check citations, streamed live.
+
+## # Assistant
+
+The officer workspace now has an agent chat page called **Ask the assistant** (it’s in the sidebar). Officers can hold multi-turn conversations about their records, and each answer shows its steps and cites the records it used.
+
+**What you see**
+
+- **Conversation panel:** chat bubbles, a dropdown to reopen past conversations, **New chat**, starter questions, Enter to send, and a **Stop** button while it works.
+- **Citations:** each answer lists the records it relied on as tracking-number buttons that open the record.
+- **Agent process panel:** the steps for the current turn appear live; you can switch to all turns, and **Download log** exports the conversation with its process and prompt log.
+- **Entry points:** **Ask about this incident** on an incident’s detail panel, and **Ask the assistant** in the desk assistant.
+
+**How each message works** (`AgentChat.cs`)
+
+1. Re-read the conversation’s incident, if any, and search for related records.
+2. Answer from the question, the last 12 messages and those records. With OpenAI the model can also read any record in the officer’s access, search, list incidents by status or category, and list categories; every lookup repeats the access check.
+3. Every cited record must be one the assistant read or found in that turn. One repair attempt, then the officer sees an error and no answer is saved.
+
+Limits: 40 messages per conversation, 2,000 characters per message, same rate limit as drafts. In local mode chat only lists matching records and says a model is needed for written answers.
+
+**Verification:** 29 unit tests and 247 smoke checks passed; two turns, citation clicks, starting from an incident and a 375 px mobile screen were checked in the browser. Not yet tried against a real model, and the Playwright layout checker was not run.
+
+## # User
+
+push to main, connect the agent to my codex subscription, after pushing to main find the md that contains the prompt log and add our conversation to that
+
+## # Assistant update
+
+Remote `main` had moved ahead with `docs/conversation-log.md`, so I rebased the work onto it before pushing.
+
+## # Assistant update
+
+I can’t push: the only GitHub account signed in on this laptop has read-only access to `Asterisk-UI/BlotterSync`. The commit is saved locally on `main`.
+
+## # Assistant update
+
+Codex CLI is installed and signed in with ChatGPT. I pointed the server at it through local user secrets (`AI:Provider=codex` and the Codex executable path), which stay out of Git.
+
+## # Assistant update
+
+Codex failed within a second because this Codex version (0.145) doesn’t know the `skip_host_skill_discovery` and `view_image` feature flags. The harness now asks Codex which features exist and passes only those, and also turns off the newer browser, computer-use, hooks and memory tools.
+
+## # Assistant update
+
+A real chat through the Codex subscription answered in about 31 seconds with three verified citations, and a follow-up turn produced a checklist citing the bicycle record. The intake draft then failed because the Codex plan hit its usage limit.
+
+## # Assistant update
+
+After the usage limit reset, a real Codex intake draft completed in about 30 seconds, suggested “Disturbance of Peace / Noise”, kept the location verbatim and passed validation for officer review.
+
+## # Assistant
+
+The agent is connected to your Codex subscription, and this conversation is added to `docs/conversation-log.md`. Neither commit is on GitHub yet, because the GitHub account on this laptop only has read access to `Asterisk-UI/BlotterSync`. Both commits are on local `main`, ready to push once an account with write access is signed in.
