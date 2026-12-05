@@ -2,6 +2,11 @@
 !net8/
 !net8/BlotterSync/
 !net8/BlotterSync/**
+!portal/
+!portal/**
+portal/node_modules/
+portal/.taste-skill/
+portal/.env*
 net8/BlotterSync/**/bin
 net8/BlotterSync/**/obj
 net8/BlotterSync/**/App_Data
