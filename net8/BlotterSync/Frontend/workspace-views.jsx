@@ -277,6 +277,46 @@ function ChatGptConnect({ call, status, onChange }) {
   </div></div>;
 }
 
+function ChatActionSettings({ call }) {
+  const [mode, setMode] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    call("/api/agent/action-mode", { signal: controller.signal }).then(setting => setMode(setting.mode))
+      .catch(failure => { if (failure.name !== "AbortError") setError(failure.message); });
+    return () => controller.abort();
+  }, [call]);
+
+  async function changeMode(event) {
+    const next = event.target.value;
+    setSaving(true);
+    setError("");
+    try {
+      const setting = await call("/api/agent/action-mode", { method: "PUT", data: { mode: next } });
+      setMode(setting.mode);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <div className="connection-row"><Icon name="shield" /><div>
+    <h3>Desk Chat actions</h3>
+    <div className="form-field">
+      <label htmlFor="desk-chat-action-mode">Action mode</label>
+      <select id="desk-chat-action-mode" value={mode} disabled={saving || !mode} onChange={changeMode}>
+        {!mode && <option value="">Loading…</option>}
+        <option value="manual">Manual review</option>
+        <option value="full">Full access</option>
+      </select>
+    </div>
+    <p>Manual review asks you to approve each report before filing. Full access lets Desk Chat file when you ask it to.</p>
+    {error && <p className="error" role="alert">{error}</p>}
+  </div></div>;
+}
+
 export function Connections({ sync, agent, refresh, refreshing, model, setModel, call, onChatGpt }) {
   return <section className="panel settings-body">
     {call && agent.chatgpt?.available && <ChatGptConnect call={call} status={agent.chatgpt} onChange={onChatGpt} />}
@@ -287,8 +327,9 @@ export function Connections({ sync, agent, refresh, refreshing, model, setModel,
         : agent.mode === "openai" ? "Drafts are prepared with " + agent.model + "." : "Connect ChatGPT above, or set up local Codex or an OpenAI API key on the server, to generate drafts."}</p>
       {usesAi(agent.mode) && <p>OpenAI receives the selected incident details or intake notes and category names.</p>}
       {setModel && <ModelPicker agent={agent} value={model} onChange={setModel} id="settings-model" />}
-      <p>Every draft requires officer review. Draft requests have a {agent.timeoutSeconds}-second timeout.</p>
+      <p>Intake assistant drafts require officer review. Draft requests have a {agent.timeoutSeconds}-second timeout.</p>
     </div></div>
+    {call && <ChatActionSettings call={call} />}
     <div className="connection-row"><Icon name="sync" /><div>
       <h3>{sync.enabled ? "Supabase synchronization" : "SQLite local database"}</h3>
       {sync.enabled ? <>
@@ -314,7 +355,7 @@ function AssistantHeading({ icon, title, detail, close, closeLabel, headingRef }
   </div>;
 }
 
-const phases = { plan: "Plan", think: "Decide", read: "Read", retrieve: "Retrieve", generate: "Generate", validate: "Validate", step: "Step" };
+const phases = { plan: "Plan", think: "Decide", read: "Read", retrieve: "Retrieve", generate: "Generate", validate: "Validate", action: "Action", step: "Step" };
 
 function seconds(ms) {
   return ms == null ? "" : ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(1) + " s";

@@ -248,10 +248,16 @@ public sealed class ChatGptAuthTests
             arguments = JsonSerializer.Serialize(new { category = "Lost and Found", date, time, location, account })
         });
 
+    private static HttpResponseMessage StructuredChatOutput(object value) => ChatOutput(new
+    {
+        type = "message", content = new[] { new { type = "output_text", text = JsonSerializer.Serialize(value, AgentJson.Options) } }
+    });
+
     [Theory]
-    [InlineData("manual", "pending")]
-    [InlineData("full", "filed")]
-    public async Task ChatGPT_calls_incident_creation_and_clarifies_details_before_filing(string mode, string status)
+    [InlineData("manual", "file", "pending")]
+    [InlineData("full", "file", "filed")]
+    [InlineData("full", "review", "pending")]
+    public async Task ChatGPT_calls_incident_creation_and_clarifies_details_before_filing(string mode, string intent, string status)
     {
         await using var f = new Fixture();
         await f.Data.Officers.Where(o => o.OfficerId == 1).ExecuteUpdateAsync(o => o.SetProperty(x => x.ActiveStatus, true));
@@ -263,10 +269,15 @@ public sealed class ChatGptAuthTests
 
         const string location = "Synthetic library";
         const string account = "A visitor reported a missing umbrella.";
-        f.OpenAi.Responses = () => CreateIncidentCall("", "", location, account);
+        var responses = new Queue<Func<HttpResponseMessage>>([
+            () => CreateIncidentCall("", "", location, account),
+            () => StructuredChatOutput(new { intent })
+        ]);
+        f.OpenAi.Responses = () => responses.Dequeue()();
         var request = new AgentChatRequest
         {
-            MessageId = Guid.NewGuid(), Message = $"Please create an incident report at {location}. {account}"
+            MessageId = Guid.NewGuid(),
+            Message = $"At {location}, {account} Could you {(intent == "review" ? "draft a report for me to review" : "log that in the blotter")}?"
         };
         var first = await harness.ChatAsync(request, 1, false, default, incidentActions: actions);
         Assert.Null(first.Error);
@@ -277,11 +288,9 @@ public sealed class ChatGptAuthTests
 
         var draft = JsonSerializer.Serialize(new AgentResult("Missing umbrella", "A missing umbrella was reported.",
             "Lost and Found", "", [], [], []), AgentJson.Options);
-        var responses = new Queue<Func<HttpResponseMessage>>([
-            () => CreateIncidentCall("December 5, 2026", "3 PM", location, account),
-            () => ChatOutput(new { type = "message", content = new[] { new { type = "output_text", text = draft } } })
-        ]);
-        f.OpenAi.Responses = () => responses.Dequeue()();
+        responses.Enqueue(() => CreateIncidentCall("December 5, 2026", "3 PM", location, account));
+        responses.Enqueue(() => StructuredChatOutput(new { intent = "file" }));
+        responses.Enqueue(() => ChatOutput(new { type = "message", content = new[] { new { type = "output_text", text = draft } } }));
         var follow = new AgentChatRequest
         {
             MessageId = Guid.NewGuid(), ConversationId = first.Id, Message = "It happened on December 5, 2026 at 3 PM."
@@ -291,17 +300,19 @@ public sealed class ChatGptAuthTests
         var item = Assert.Single(second.Actions!);
         Assert.Equal(status, item.Status);
         Assert.Equal(new DateTimeOffset(2026, 12, 5, 7, 0, 0, TimeSpan.Zero), item.IncidentDate);
-        Assert.Equal(mode == "full" ? account : "A missing umbrella was reported.", item.Narrative);
+        Assert.Equal(status == "filed" ? account : "A missing umbrella was reported.", item.Narrative);
         var replay = await harness.ChatAsync(follow, 1, false, default, incidentActions: actions);
         Assert.Equal(item, Assert.Single(replay.Actions!));
         Assert.Equal(4, replay.Messages.Count);
-        Assert.Equal(mode == "full" ? 2 : 1, await f.Data.BlotterRecords.CountAsync());
-        if (mode == "manual") Assert.Equal("filed", (await actions.DecideAsync(item.Id, 1, "approve", default)).Status);
+        Assert.Equal(status == "filed" ? 2 : 1, await f.Data.BlotterRecords.CountAsync());
+        if (status == "pending") Assert.Equal("filed", (await actions.DecideAsync(item.Id, 1, "approve", default)).Status);
         var calls = f.OpenAi.Calls.Where(c => c.Url == $"{Backend}/responses").ToArray();
-        Assert.Equal(3, calls.Length);
+        Assert.Equal(5, calls.Length);
         Assert.All(calls, call => Assert.Equal("acct-1", call.Request.Headers.GetValues("chatgpt-account-id").Single()));
         using var body = JsonDocument.Parse(calls[0].Body);
-        Assert.Equal("create_incident_report", Assert.Single(body.RootElement.GetProperty("tools").EnumerateArray()).GetProperty("name").GetString());
+        var toolNames = body.RootElement.GetProperty("tools").EnumerateArray().Select(tool => tool.GetProperty("name").GetString());
+        Assert.Contains("create_incident_report", toolNames);
+        Assert.Contains("read_incident", toolNames);
     }
 
     [Fact]
@@ -314,21 +325,32 @@ public sealed class ChatGptAuthTests
         var actions = new ChatIncidentActions(f.Store, f.Data, new BlotterRecordStorage(f.Data),
             harness, NullLogger<ChatIncidentActions>.Instance);
         await actions.SetModeAsync(1, "full", default);
-        f.OpenAi.Responses = () => CreateIncidentCall("today", "3 PM", "Synthetic library", "A visitor reported an umbrella.");
+        var responses = new Queue<Func<HttpResponseMessage>>([
+            () => CreateIncidentCall("today", "3 PM", "Synthetic library", "A visitor reported an umbrella."),
+            () => StructuredChatOutput(new { intent = "none" }),
+            () => StructuredChatOutput(new ChatReply("Here is the summary you asked for.", [])),
+            () => CreateIncidentCall("today", "3 PM", "Synthetic library", "A visitor reported an umbrella."),
+            () => StructuredChatOutput(new { intent = "file" })
+        ]);
+        f.OpenAi.Responses = () => responses.Dequeue()();
 
         var readOnly = await harness.ChatAsync(new() { RecordId = 1, Message = "Summarize this incident." },
             1, false, default, incidentActions: actions);
-        Assert.NotNull(readOnly.Error);
+        Assert.Null(readOnly.Error);
         Assert.Empty(readOnly.Actions!);
+        Assert.Equal("Here is the summary you asked for.", readOnly.Messages.Last().Content);
         var unavailable = await harness.ChatAsync(new() { Message = "File an incident report." },
             1, false, default, incidentActions: actions);
         Assert.Null(unavailable.Error);
         Assert.Empty(unavailable.Actions!);
         Assert.Contains("exact location", unavailable.Messages.Last().Content);
         Assert.Single(await f.Data.BlotterRecords.ToListAsync());
-        using var body = JsonDocument.Parse(f.OpenAi.Calls.First(c => c.Url == $"{Backend}/responses").Body);
-        Assert.DoesNotContain(body.RootElement.GetProperty("tools").EnumerateArray(),
-            tool => tool.GetProperty("name").GetString() == "create_incident_report");
+        var calls = f.OpenAi.Calls.Where(c => c.Url == $"{Backend}/responses").ToArray();
+        using var intentCall = JsonDocument.Parse(calls[1].Body);
+        Assert.Empty(intentCall.RootElement.GetProperty("tools").EnumerateArray());
+        Assert.Contains("Summarize this incident.", calls[1].Body);
+        Assert.DoesNotContain("Ownership is unverified", calls[1].Body);
+        Assert.DoesNotContain("Synthetic library", calls[1].Body);
     }
 
     [Fact] public async Task Pending_sign_in_polls_openai_at_most_once_per_interval()

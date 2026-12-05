@@ -30,7 +30,7 @@ internal static class AgentChat
         or empty, and answer as soon as you have enough. knownRecords are records found in earlier turns of this
         conversation, newest first, with their current status, and earlierLookups says how they were found. Use them
         for follow-ups instead of looking them up again; you may cite them.
-        When the incident creation tool is unavailable, point requests for filing to Create incident report in Desk Chat.
+        When the incident creation tool is unavailable, direct filing requests to the Intake assistant.
         Other record changes use the workspace.
         Refer to records by tracking number. citedRecordIds must list the recordId of every record your answer
         relies on, and only records you were given or read in this conversation turn.
@@ -170,14 +170,14 @@ public sealed partial class AgentHarness
                 var previous = history.LastOrDefault();
                 Guid? intakeId = null;
                 string? intakeMode = null;
-                if (incidentActions is not null && Mode != "local" && !ChatIncidentTool.Cancellation().IsMatch(question))
+                if (incidentActions is not null && Mode != "local")
                 {
-                    if (previous is { Role: "assistant", IntakeId: not null })
+                    if (previous is { Role: "assistant", IntakeId: not null } && !ChatIncidentTool.Cancellation().IsMatch(question))
                     {
                         intakeId = previous.IntakeId;
                         intakeMode = previous.IntakeMode;
                     }
-                    else if (ChatIncidentTool.IsRequested(question))
+                    else
                     {
                         intakeId = ChatIncidentTool.StableId($"incident:{officerId}:{id}", messageId);
                         intakeMode = await incidentActions.ModeAsync(officerId, ct);
@@ -221,16 +221,22 @@ public sealed partial class AgentHarness
             };
             trace.Step("plan", "plan", Mode == "local"
                 ? $"Turn {turn}: {(run.RecordId is null ? "" : "re-read the conversation's incident → ")}search narratives → look up the register by status and category → list matches without a model → check every citation → reply."
-                : incident is not null
-                    ? $"Turn {turn}: {who} checks the incident details and invokes the incident creation tool."
-                    : $"Turn {turn}: {who} decides which records to look up (up to {AgentChatLoop.MaxToolCalls}), then answers. Every citation is checked before the reply.");
+                : $"Turn {turn}: {who} chooses which tools to use (up to {AgentChatLoop.MaxToolCalls}), then answers. Every citation is checked before the reply.");
             trace.Log("user", "question", question);
-            if (turn == 1) trace.Log("system", $"instructions@{AgentDraft.Version}", Mode switch
-                { "local" => "Local mode: no model is called.", "codex" => AgentChatLoop.Instructions, _ => AgentChat.Instructions });
+            if (turn == 1)
+            {
+                var instructions = Mode switch
+                {
+                    "local" => "Local mode: no model is called.",
+                    "codex" => AgentChatLoop.Instructions,
+                    _ => AgentChat.Instructions
+                };
+                trace.Log("system", $"instructions@{AgentDraft.Version}", incident is null ? instructions : instructions + "\n" + ChatIncidentTool.Instructions);
+            }
 
             IncidentSource? context = null;
             trace.Begin();
-            if (incident is null && run.RecordId is int recordId)
+            if (run.RecordId is int recordId)
             {
                 context = await tools.ReadIncidentAsync(recordId, officerId, isAdmin, timeout.Token)
                     ?? throw new AgentFailure("The conversation's incident is no longer available to you.");
@@ -243,7 +249,7 @@ public sealed partial class AgentHarness
             var memory = string.IsNullOrEmpty(run.MemoryJson) ? ChatMemory.Empty
                 : JsonSerializer.Deserialize<ChatMemory>(run.MemoryJson, AgentJson.Options) ?? ChatMemory.Empty;
             var recall = ChatRecall.Empty;
-            if (incident is null && (memory.RecordIds.Count > 0 || memory.Lookups.Count > 0))
+            if (memory.RecordIds.Count > 0 || memory.Lookups.Count > 0)
             {
                 trace.Begin();
                 var known = await tools.KnownRecordsAsync(memory.RecordIds, officerId, isAdmin, timeout.Token);
@@ -256,10 +262,10 @@ public sealed partial class AgentHarness
 
             ChatReply reply;
             if (Mode == "codex")
-                reply = await CodexAgentLoopAsync(question, incident is null ? history : intakeHistory, context, categories, recall,
+                reply = await CodexAgentLoopAsync(question, history, context, categories, recall,
                     officerId, isAdmin, chosen, trace, timeout.Token, incident);
             else if (Mode is "openai" or "chatgpt")
-                reply = await OpenAiChatAsync(question, incident is null ? history : intakeHistory, context, categories, recall,
+                reply = await OpenAiChatAsync(question, history, context, categories, recall,
                     officerId, isAdmin, personalModel ?? chosen, target, trace, timeout.Token, incident);
             else
             {

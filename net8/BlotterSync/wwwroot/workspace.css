@@ -571,10 +571,6 @@ main.chat-main { max-width: none; padding: 20px 24px 24px; }
 .citation:disabled { color: var(--faint); }
 .citation .icon { width: 13px; height: 13px; }
 .chat-error { margin: 16px 0 0; }
-.chat-action-bar { padding: 8px 24px; }
-.chat-action-bar > div { max-width: 760px; margin-inline: auto; }
-.chat-mode { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 0.875rem; }
-.chat-mode select { width: auto; }
 .chat-actions { display: grid; gap: 12px; margin-block: 16px; }
 .chat-action-card {
   display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line);
@@ -584,7 +580,6 @@ main.chat-main { max-width: none; padding: 20px 24px 24px; }
 .chat-action-card dl { display: flex; flex-wrap: wrap; gap: 12px 20px; margin: 0; }
 .chat-action-card dt { color: var(--muted); font-size: 0.8125rem; }
 .chat-action-card dd { margin: 0; overflow-wrap: anywhere; }
-.chat-action-fields { display: grid; gap: 10px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .chat-action-narrative { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-action-card > button { justify-self: start; }
 .chat-composer { padding: 8px 24px 16px; background: var(--surface); }
@@ -864,7 +859,6 @@ main.chat-main { max-width: none; padding: 20px 24px 24px; }
   .advisory { padding: 16px; }
   .hotlines { grid-template-columns: 1fr; }
   .chat-thread { padding: 16px 12px; }
-  .chat-action-bar { padding: 8px 12px; }
   .chat-composer { padding: 8px 12px 12px; }
   main.chat-main { padding: 12px; }
   .chat-layout { --chat-height: max(460px, calc(100dvh - var(--topbar) - 24px)); }

@@ -4,7 +4,6 @@ using BlotterSync.Agent;
 using BlotterSync.Audit;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 
 namespace BlotterSync.Controllers;
 
@@ -28,11 +27,6 @@ public sealed class ChatActionsController(ChatIncidentActions actions) : Control
     [HttpGet("chats/{id}/actions"), AuditOperation("Read", "DeskChatAction", "id")]
     public Task<IActionResult> List(string id, CancellationToken ct)
         => RunAsync(() => actions.ListAsync(id, OfficerId, ct));
-
-    [HttpPost("actions/incident-report"), EnableRateLimiting("agent")]
-    [AuditOperation("Create", "DeskChatAction", ResultId = "Id")]
-    public Task<IActionResult> Propose(ChatIncidentRequest request, CancellationToken ct)
-        => RunAsync(() => actions.ProposeAsync(request, OfficerId, ct));
 
     [HttpPost("actions/{id:guid}/decision"), AuditOperation("Update", "DeskChatAction", "id")]
     public Task<IActionResult> Decide(Guid id, ChatActionDecision body, CancellationToken ct)

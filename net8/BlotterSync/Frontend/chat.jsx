@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Icon } from "./icons";
 import { chatMemory, usesAi, when } from "./api";
 import { Button, ModelPicker, Timeline } from "./workspace-views";
-import { IncidentActionCard, IncidentActionForm } from "./chat-actions";
+import { IncidentActionCard } from "./chat-actions";
 
 const time = { hour: "2-digit", minute: "2-digit" };
 
@@ -110,7 +110,7 @@ function Message({ message, records, openRecord, steps }) {
   </li>;
 }
 
-export function ChatPage({ call, streamChat, exportRun, records, categories, context, clearContext, openRecord, onFiled, agent, setBusy, model = "", setModel }) {
+export function ChatPage({ call, streamChat, exportRun, records, context, clearContext, openRecord, onFiled, agent, setBusy, model = "", setModel }) {
   // Start from where the officer left off, so coming back shows the same conversation at once.
   const remembered = chatMemory.read();
   const resume = !context && remembered.id !== "";
@@ -120,11 +120,8 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
   const [loading, setLoading] = useState(() => resume && !(remembered.chat && remembered.chat.id === remembered.id));
   const [text, setText] = useState(() => remembered.draft || "");
   const [pending, setPending] = useState(null);
-  const [actionMode, setActionMode] = useState(null);
   const [actions, setActions] = useState([]);
-  const [showAction, setShowAction] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
-  const actionFormTarget = useRef(null);
   const actionLock = useRef(false);
   const [liveSteps, setLiveSteps] = useState([]);
   const [error, setError] = useState("");
@@ -173,12 +170,6 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    const controller = new AbortController();
-    call("/api/agent/action-mode", { signal: controller.signal }).then(setting => setActionMode(setting.mode))
-      .catch(failure => { if (failure.name !== "AbortError") setError(failure.message); });
-    return () => controller.abort();
-  }, [call]);
-  useEffect(() => {
     if (!chat?.id) return;
     const controller = new AbortController();
     call("/api/agent/chats/" + encodeURIComponent(chat.id) + "/actions", { signal: controller.signal })
@@ -187,10 +178,7 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
     return () => controller.abort();
   }, [call, chat?.id]);
   useEffect(() => { setBusy(busy); }, [busy, setBusy]);
-  useEffect(() => {
-    if (showAction) actionFormTarget.current?.scrollIntoView({ block: "nearest" });
-  }, [showAction]);
-  useEffect(() => { if (input.current) grow(input.current); }, [text, showAction]);
+  useEffect(() => { if (input.current) grow(input.current); }, [text]);
   useEffect(() => { chatMemory.write({ draft: text }); }, [text]);
   useEffect(() => {
     const node = thread.current;
@@ -206,7 +194,6 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
   async function open(id) {
     if (busy || id === chat?.id) return;
     setError("");
-    setShowAction(false);
     messageRetry.current = null;
     setAllTurns(false);
     setRail(false);
@@ -224,7 +211,7 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
 
   async function send(message = text) {
     const content = message.trim();
-    if (!content || busy || actionLock.current || showAction) return;
+    if (!content || busy || actionLock.current) return;
     const conversationId = chat?.id ?? null;
     const retry = messageRetry.current;
     const messageId = retry?.content === content && retry.conversationId === conversationId ? retry.messageId : crypto.randomUUID();
@@ -280,37 +267,9 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
     finally { actionLock.current = false; setActionBusy(false); }
   }
 
-  async function changeActionMode(mode) {
-    try {
-      await runAction(async () => {
-        const setting = await call("/api/agent/action-mode", { method: "PUT", data: { mode } });
-        setActionMode(setting.mode);
-      });
-    } catch (failure) {
-      setError(failure.message);
-    }
-  }
-
   function keepAction(action) {
     setActions(previous => [...previous.filter(item => item.id !== action.id), action]);
     if (action.recordId) onFiled(action.recordId);
-  }
-
-  async function propose(data) {
-    await runAction(async () => {
-      const action = await call("/api/agent/actions/incident-report", {
-        method: "POST", data: { ...data, conversationId: chat?.id ?? null, model: model || null },
-      });
-      keepAction(action);
-      if (!chat) {
-        const next = await call("/api/agent/chats/" + encodeURIComponent(action.conversationId));
-        remember(next);
-        clearContext();
-        loadChats().catch(() => {});
-      }
-      setShowAction(false);
-      setText("");
-    });
   }
 
   async function decide(action, decision) {
@@ -392,7 +351,7 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
           <small>{chat ? Math.ceil(messages.length / 2) + (messages.length > 2 ? " questions" : " question") + " · " + stamp(chat.updatedAt || chat.createdAt)
             : usesAi(agent.mode) ? "Answers cite the records they used" : "Local search mode"}</small>
         </div>
-        {setModel && <ModelPicker agent={agent} value={model} onChange={setModel} disabled={busy || showAction} id="chat-model" compact />}
+        {setModel && <ModelPicker agent={agent} value={model} onChange={setModel} disabled={busy} id="chat-model" compact />}
         <Button kind="quiet" icon="spark" className="process-toggle" aria-expanded={process}
           onClick={() => setProcess(value => !value)}>{sending ? "Live" : "Process"}</Button>
       </div>
@@ -402,14 +361,13 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
       </div>}
       <div className="chat-thread" ref={thread} aria-busy={loading}>
         {loading && !chat ? <div className="chat-loading" role="status">Opening your last conversation…</div>
-          : messages.length === 0 && !sending && !showAction ? <div className="chat-empty">
+          : messages.length === 0 && !sending ? <div className="chat-empty">
           <span className="assistant-symbol"><Icon name="chat" /></span>
           <h2>{contextRecord ? "Ask about this incident" : "Ask about your records"}</h2>
           <p>{usesAi(agent.mode)
             ? "The assistant searches and reads records within your access, then answers with the records it relied on."
             : "Local mode searches your records and lists matches. Connect your ChatGPT account in Connections for written answers."}</p>
-          <div className="chat-suggestions">{(usesAi(agent.mode) ? [...suggestions(contextRecord), "Create an incident report"]
-            : suggestions(contextRecord)).map(item =>
+          <div className="chat-suggestions">{suggestions(contextRecord).map(item =>
             <button key={item} type="button" className="workflow-option" onClick={() => send(item)}><Icon name="spark" /><span>{item}</span></button>)}</div>
         </div> : <ol className="chat-messages">
           {messages.map((message, i) => <Message key={i} message={message} records={records} openRecord={openRecord}
@@ -422,20 +380,9 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
         </ol>}
         {chatActions.length > 0 && <div className="chat-actions">{chatActions.map(action => <IncidentActionCard key={action.id} action={action}
           busy={busy} onDecide={decision => decide(action, decision)} record={record(action.recordId)} openRecord={openRecord} />)}</div>}
-        {showAction && <div ref={actionFormTarget}><IncidentActionForm mode={actionMode} categories={categories} busy={actionBusy}
-          notes={text} onSubmit={propose} onClose={() => setShowAction(false)} /></div>}
         {(error || (!sending && chat?.error)) && <p className="error chat-error" role="alert">{error || chat.error}</p>}
       </div>
-      <div className="chat-action-bar"><div className="button-row">
-        <Button icon="plus" onClick={() => setShowAction(true)} disabled={busy || loading || !actionMode || showAction}>Create incident report</Button>
-        <label className="chat-mode"><span>Action mode</span>
-          <select value={actionMode || ""} onChange={event => changeActionMode(event.target.value)} disabled={busy || !actionMode || showAction}>
-            {!actionMode && <option value="">Unavailable</option>}
-            <option value="manual">Manual review</option><option value="full">Full access</option>
-          </select>
-        </label>
-      </div></div>
-      {!showAction && <form className="chat-composer" onSubmit={e => { e.preventDefault(); send(); }}>
+      <form className="chat-composer" onSubmit={e => { e.preventDefault(); send(); }}>
         <label className="sr-only" htmlFor="chat-input">Message</label>
         <div className="composer-box">
         <textarea id="chat-input" ref={input} rows={1} maxLength={2000} value={text} disabled={busy}
@@ -446,7 +393,7 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
           : <Button type="submit" kind="primary" icon="send" disabled={busy || !text.trim()}>Send</Button>}
         </div>
         <p className="chat-footnote">Check answers against the cited records. <span className="hidden sm:inline"><kbd>Enter</kbd> sends, <kbd>Shift</kbd> <kbd>Enter</kbd> adds a line.</span></p>
-      </form>}
+      </form>
     </section>
 
     <aside className="assistant-panel chat-process" aria-label="Agent process">

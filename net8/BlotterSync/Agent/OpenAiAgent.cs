@@ -51,15 +51,23 @@ public sealed class OpenAiAgent(HttpClient http, IConfiguration config)
         ChatReply? actionReply = null;
         async Task<string> ExecuteAsync(string name, string args)
         {
-            if (incident is null)
+            if (name != ChatIncidentTool.Name || incident is null)
                 return await tools.ExecuteAsync(name, args, officerId, isAdmin, null, trace, ct, anyRecordInScope: true);
-            if (name != ChatIncidentTool.Name) throw new AgentFailure("This turn only supports preparing the incident report.");
-            actionReply = await incident.InvokeAsync(args, trace, ct);
-            return JsonSerializer.Serialize(actionReply, AgentJson.Options);
+            actionReply = await incident.InvokeAsync(args, ClassifyIntentAsync, trace, ct);
+            return actionReply is null ? "No current officer request authorized an incident report. Continue answering their question."
+                : JsonSerializer.Serialize(actionReply, AgentJson.Options);
         }
 
-        var instructions = incident is null ? AgentChat.Instructions : ChatIncidentTool.Instructions;
-        var definitions = incident is null ? ChatToolDefinitions : new[] { ChatIncidentTool.Definition };
+        async Task<string> ClassifyIntentAsync(string evidence)
+        {
+            var response = await CompleteAsync(ChatIncidentTool.IntentInstructions, evidence, "incident_intent", ChatIncidentTool.IntentSchema,
+                [], (_, _) => throw new AgentFailure("Incident authorization cannot call tools."), model ?? Model, trace, ct,
+                maxTurns: 1, chatgpt: chatgpt);
+            return ChatIncidentTool.ReadIntent(response);
+        }
+
+        var instructions = incident is null ? AgentChat.Instructions : AgentChat.Instructions + "\n" + ChatIncidentTool.Instructions;
+        var definitions = incident is null ? ChatToolDefinitions : [.. ChatToolDefinitions, ChatIncidentTool.Definition];
         var text = await CompleteAsync(instructions, prompt, "chat_reply", AgentChat.Schema, definitions, ExecuteAsync,
             model ?? Model, trace, ct, maxTurns: AgentChatLoop.MaxToolCalls + 2, chatgpt: chatgpt,
             stopAfterTool: () => actionReply is not null);

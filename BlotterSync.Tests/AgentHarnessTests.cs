@@ -364,6 +364,36 @@ public sealed class AgentHarnessTests
         Assert.Contains("Listed 1 of 1 incident(s) matching Pending", steps[2].Detail); // Officer 2's pending record is out of scope.
         Assert.Equal("retry", steps[4].Outcome);
     }
+    [Fact] public async Task Codex_can_choose_the_incident_tool_from_an_officers_request()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        await using var f = new Fixture();
+        await f.Data.Officers.Where(o => o.OfficerId == 1).ExecuteUpdateAsync(o => o.SetProperty(x => x.ActiveStatus, true));
+        var codex = await ScriptedCodex(
+            new { action = "create_incident_report", note = "Preparing a report.", category = "Lost and Found",
+                date = "today", time = "3 PM", location = "Malanday hall", account = "A bag was reported missing." },
+            new { intent = "file" },
+            new AgentResult("Missing bag", "A bag was reported missing.", "Lost and Found", "", [], [], []));
+        try
+        {
+            var harness = f.Harness(null, codex);
+            var actions = new ChatIncidentActions(f.Store, f.Data, new BlotterRecordStorage(f.Data), harness,
+                NullLogger<ChatIncidentActions>.Instance);
+            var request = new AgentChatRequest
+            {
+                Message = "A bag was reported missing. It happened today at 3 PM at Malanday hall. Could you log that in the blotter?"
+            };
+            var chat = await harness.ChatAsync(request, 1, false, default, incidentActions: actions);
+            Assert.Null(chat.Error);
+            Assert.Equal("pending", Assert.Single(chat.Actions!).Status);
+            Assert.Single(await f.Data.BlotterRecords.ToListAsync());
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(codex)!, recursive: true);
+        }
+    }
+
     [Fact] public async Task Follow_ups_reuse_earlier_lookups_and_recheck_access()
     {
         if (OperatingSystem.IsWindows()) return;

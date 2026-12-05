@@ -404,7 +404,7 @@ function Desk({ token, endSession }) {
       {adminPage ? <AdminView key={page} view={page} me={me} records={records} categories={categories} call={call} guarded={guarded}
         encoding={encoding} setEncoding={setEncoding} notify={setToast}
         onFiled={record => setData(previous => ({ ...previous, records: [record, ...previous.records] }))} />
-      : page === "chat" ? <ChatPage call={call} streamChat={streamChat} records={records} categories={categories} agent={agent}
+      : page === "chat" ? <ChatPage call={call} streamChat={streamChat} records={records} agent={agent}
         onFiled={id => call("/api/BlotterRecords/" + id).then(record => setData(previous => ({
           ...previous, records: [record, ...previous.records.filter(item => item.recordId !== id)],
         }))).catch(() => {})}

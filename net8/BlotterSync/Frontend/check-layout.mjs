@@ -87,53 +87,51 @@ function heading(page, name, level = 1) {
 }
 
 async function deskChatActions(page, mobile) {
+  const mode = page.getByRole("combobox", { name: "Action mode", exact: true });
+  await visible(mode, "Action mode should be available in Connections.");
+  await page.waitForFunction(() => document.querySelector("#desk-chat-action-mode")?.value === "manual");
+
   if (mobile) await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByRole("button", { name: "Ask the assistant", exact: true }).click();
-  const mode = page.getByRole("combobox", { name: "Action mode", exact: true });
-  const start = page.getByRole("button", { name: "Create incident report", exact: true });
-  await start.click();
-  assert.equal(await mode.inputValue(), "manual");
-  const prepare = page.getByRole("button", { name: "Prepare report", exact: true });
-  await visible(prepare, "The Desk Chat action form did not open.");
-  await noHorizontalOverflow(page, "Desk Chat incident form");
+  const composer = page.getByRole("textbox", { name: "Message", exact: true });
+  await visible(composer, "Desk Chat should open with its message composer.");
+  assert.equal(await mode.count(), 0, "Desk Chat should leave its mode setting in Connections.");
+  assert.equal(await page.getByRole("button", { name: /^Create (an )?incident report$/i }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Approve and file" }).count(), 0);
+  await noHorizontalOverflow(page, "Desk Chat");
 
   if (page.viewportSize().width !== viewports[0].width) return;
-  await prepare.click();
-  assert.equal(await page.locator("form.chat-action-card :invalid").count() >= 4, true,
-    "The incident form must request every required filing field.");
-  async function fill(notes) {
-    await page.getByLabel("Incident category", { exact: true }).selectOption({ label: "Lost and Found" });
-    await page.getByLabel("Incident date and time", { exact: true }).fill("2026-12-01T08:00");
-    await page.getByLabel("Exact location", { exact: true }).fill("Synthetic library");
-    await page.getByLabel("Reported account", { exact: true }).fill(notes);
-  }
-  const getCard = notes => page.getByRole("region", { name: "Incident report", exact: true }).filter({ hasText: notes });
-
-  const approvedNotes = "A synthetic visitor reported a missing umbrella.";
-  await fill(approvedNotes);
-  await prepare.click();
-  const approved = getCard(approvedNotes);
-  await visible(approved.getByText("Awaiting your review · Manual review"), "Manual review did not show the proposal.");
-  await approved.getByRole("button", { name: "Approve and file" }).click();
-  await visible(approved.getByText("Filed · Manual review"), "Approval did not file the synthetic incident.");
-
-  const rejectedNotes = "A synthetic visitor reported a missing pencil.";
-  await start.click();
-  await fill(rejectedNotes);
-  await prepare.click();
-  const rejected = getCard(rejectedNotes);
-  await rejected.getByRole("button", { name: "Reject report" }).click();
-  await visible(rejected.getByText("Rejected · Manual review"), "The report did not show the rejection.");
-
-  await mode.selectOption("full");
-  await start.click();
-  const fullNotes = "A synthetic visitor reported a missing notebook.";
-  await fill(fullNotes);
-  await page.getByRole("button", { name: "Submit report", exact: true }).click();
-  await visible(getCard(fullNotes).getByText("Filed · Full access"), "Full access did not file the reported account.");
-  await noHorizontalOverflow(page, "Desk Chat filed report");
-  await mode.selectOption("manual");
-  await page.waitForFunction(() => document.querySelector(".chat-mode select")?.value === "manual");
+  const date = "2026-12-05T07:00:00Z";
+  const prompt = "Someone reported a missing umbrella. Could you log that in the blotter?";
+  const proposal = {
+    id: "33a93fcb-59b4-4aa3-8c92-1bd1e489cb39", conversationId: "f".repeat(32),
+    mode: "manual", status: "pending", category: "Lost and Found", incidentDate: date,
+    location: "Synthetic library", narrative: "A synthetic visitor reported a missing umbrella.",
+  };
+  await page.route("**/api/agent/chats/*/actions", route => route.fulfill({ json: [proposal] }));
+  await page.route("**/api/agent/chat/stream", route => {
+    assert.equal(route.request().postDataJSON().message, prompt);
+    return route.fulfill({
+      contentType: "application/x-ndjson",
+      body: JSON.stringify({ type: "chat", chat: {
+        id: proposal.conversationId, title: prompt, mode: "chatgpt", status: "open", createdAt: date,
+        messages: [{ role: "user", content: prompt, at: date }], steps: [], actions: [proposal],
+      } }) + "\n",
+    });
+  });
+  await composer.fill(prompt);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const card = page.getByRole("region", { name: "Incident report", exact: true });
+  await visible(card.getByRole("button", { name: "Approve and file" }), "Approval should appear only after a proposal.");
+  await visible(card.getByRole("button", { name: "Reject report" }), "The generated proposal should be rejectable.");
+  await page.route("**/api/agent/actions/*/decision", route => {
+    assert.equal(route.request().postDataJSON().decision, "reject");
+    return route.fulfill({ json: { ...proposal, status: "rejected" } });
+  });
+  await card.getByRole("button", { name: "Reject report" }).click();
+  await visible(card.getByText("Rejected · Manual review"), "A rejected proposal should show its outcome.");
+  assert.equal(await card.getByRole("button", { name: "Approve and file" }).count(), 0);
+  await noHorizontalOverflow(page, "Desk Chat proposal");
 }
 
 async function workspace(page, base, mobile) {
