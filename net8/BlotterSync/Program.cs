@@ -25,6 +25,10 @@ var rawConnectionString = DatabaseConnection.ResolveCloudConnectionString(builde
 var configuredProvider = builder.Configuration.GetValue<string>("DatabaseProvider");
 bool isPostgreSql = DatabaseConnection.IsPostgreSql(configuredProvider, rawConnectionString);
 
+var fixturePreview = builder.Configuration.GetValue<bool>("FixturePreview:Enabled");
+if (fixturePreview && !isPostgreSql)
+    throw new InvalidOperationException("The fixture preview requires PostgreSQL.");
+
 var demoEnabled = builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Demo:Enabled");
 if (demoEnabled && !string.Equals(configuredProvider, "SQLite", StringComparison.OrdinalIgnoreCase))
     throw new InvalidOperationException("Development demo requires the SQLite provider to keep sample records separate from cloud data.");
@@ -42,6 +46,8 @@ else if (isPostgreSql)
     var localConnectionString = DatabaseConnection.ResolveLocalConnectionString(
         builder.Configuration, builder.Environment.ContentRootPath);
     var pgConnectionString = DatabaseConnection.FormatNpgsqlConnectionString(rawConnectionString!);
+
+    if (fixturePreview) FixturePreview.ValidateConnection(pgConnectionString);
 
     builder.Services.AddDbContext<LocalBlotterSyncContext>(options => options.UseSqlite(localConnectionString));
     builder.Services.AddScoped<BlotterSyncContext>(sp => sp.GetRequiredService<LocalBlotterSyncContext>());
@@ -344,7 +350,34 @@ await using (var scope = app.Services.CreateAsyncScope())
 }
 if (demoEnabled) await DemoData.SeedAsync(app.Services);
 
-if (!app.Environment.IsDevelopment()) app.UseHttpsRedirection();
+if (fixturePreview)
+{
+    await FixturePreview.InitializeAsync(app);
+    app.MapGet("/api/fixture/status", async (BlotterSyncContext db) =>
+    {
+        var caseCount = await db.BlotterRecords.CountAsync();
+        return caseCount == FixturePreview.ExpectedCases
+            ? Results.Ok(new { caseCount })
+            : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }).AllowAnonymous();
+
+    app.Use(async (context, next) =>
+    {
+        var method = context.Request.Method;
+        if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method)
+            || (HttpMethods.IsPost(method) && string.Equals(context.Request.Path.Value, "/api/Auth/Login", StringComparison.OrdinalIgnoreCase)))
+        {
+            await next(context);
+            return;
+        }
+
+        context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+    });
+}
+else if (!app.Environment.IsDevelopment())
+{
+    app.UseHttpsRedirection();
+}
 var defaults = new DefaultFilesOptions();
 defaults.DefaultFileNames.Clear();
 defaults.DefaultFileNames.Add("workspace.html");
