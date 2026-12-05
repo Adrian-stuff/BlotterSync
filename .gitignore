@@ -483,6 +483,7 @@ $RECYCLE.BIN/
 
 # BlotterSync local offline database
 App_Data/
+net8/BlotterSync/wwwroot/react/
 *.db
 *.db-shm
 *.db-wal

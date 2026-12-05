@@ -16,10 +16,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            net8/BlotterSync/Frontend/package-lock.json
+            portal/package-lock.json
       - name: Harness tests
         run: dotnet test BlotterSync.Tests/BlotterSync.Tests.csproj --configuration Release
-      - name: JavaScript syntax
-        run: node --check net8/BlotterSync/wwwroot/workspace.js
+      - name: Verify React assets
+        run: |
+          test -s net8/BlotterSync/wwwroot/react/main.js
+          test -s net8/BlotterSync/wwwroot/react/main.css
+      - name: Desktop and mobile layout
+        shell: bash
+        working-directory: net8/BlotterSync/Frontend
+        run: |
+          npx --no-install playwright install --with-deps chromium
+          npm run check:layout | tee "$RUNNER_TEMP/blottersync-layout.log"
+          grep -E '^(PASS |[0-9]+/[0-9]+ layout checks passed)' "$RUNNER_TEMP/blottersync-layout.log" >> "$GITHUB_STEP_SUMMARY"
       - name: Portal build
         working-directory: portal
         run: |

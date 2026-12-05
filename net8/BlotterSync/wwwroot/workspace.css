@@ -1065,7 +1065,7 @@ tr:last-child td {
 .auth-story > .brand {
   padding: 0;
 }
-.auth-story h1 {
+.auth-story-title {
   font-size: 2.7rem;
   line-height: 1.2;
   letter-spacing: -0.035em;
@@ -1104,7 +1104,7 @@ tr:last-child td {
   width: 100%;
   max-width: 355px;
 }
-.auth-form h2 {
+.auth-form h1 {
   font-size: 1.6rem;
   letter-spacing: -0.03em;
   margin: 0 0 12px;
@@ -1222,7 +1222,7 @@ tr:last-child td {
   .metric-value {
     font-size: 1.75rem;
   }
-  .topbar-right #today {
+  .topbar-date {
     display: none;
   }
   .location-cell {
@@ -1231,7 +1231,7 @@ tr:last-child td {
   .auth-story {
     padding: 35px;
   }
-  .auth-story h1 {
+  .auth-story-title {
     font-size: 2.1rem;
   }
 }
@@ -1245,6 +1245,8 @@ tr:last-child td {
     height: calc(100dvh - 65px);
     width: 232px;
     box-shadow: 8px 12px 30px #00000033;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .sidebar.open {
     display: flex;
@@ -1255,6 +1257,7 @@ tr:last-child td {
   .topbar {
     height: 65px;
     padding: 0 17px;
+    gap: 10px;
     position: sticky;
     top: 0;
     z-index: 21;
@@ -1267,9 +1270,6 @@ tr:last-child td {
   }
   .connection {
     font-size: 0.75rem;
-  }
-  .topbar-right #today {
-    display: none;
   }
   main {
     padding: 20px 17px 25px;
@@ -1397,7 +1397,7 @@ tr:last-child td {
   .auth-form-wrap {
     padding: 45px 25px;
   }
-  .auth-form h2 {
+  .auth-form h1 {
     font-size: 1.5rem;
   }
   .history-table th,
