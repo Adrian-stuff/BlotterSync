@@ -3,9 +3,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BlotterSync.Agent;
 
-public sealed class AgentHarness(AgentStore store, AgentTools tools, OpenAiAgent model, ILogger<AgentHarness> logger)
+public sealed class AgentHarness(AgentStore store, AgentTools tools, OpenAiAgent model, CodexAgent codex, ILogger<AgentHarness> logger)
 {
     private static readonly SemaphoreSlim Slots = new(2, 2);
+    public string Mode => codex.Enabled ? "codex" : model.Enabled ? "openai" : "local";
+    public string? Model => codex.Enabled ? codex.Model : model.Enabled ? model.Model : null;
 
     public async Task<AgentView> RunAsync(AgentRequest request, int officerId, bool isAdmin, CancellationToken ct)
     {
@@ -13,7 +15,7 @@ public sealed class AgentHarness(AgentStore store, AgentTools tools, OpenAiAgent
             throw new AgentFailure("Select an incident to summarize.");
         if (request.Workflow == "intake_draft" && (string.IsNullOrWhiteSpace(request.Notes) || request.RecordId is not null))
             throw new AgentFailure("Enter intake notes without an existing record reference.");
-        var run = new AgentRun { OfficerId = officerId, Workflow = request.Workflow, RecordId = request.RecordId, SourceNotes = request.Workflow == "intake_draft" ? request.Notes : null, Mode = model.Enabled ? "openai" : "local" };
+        var run = new AgentRun { OfficerId = officerId, Workflow = request.Workflow, RecordId = request.RecordId, SourceNotes = request.Workflow == "intake_draft" ? request.Notes : null, Mode = Mode };
         store.Runs.Add(run);
         await store.SaveChangesAsync(ct);
         var steps = new List<AgentStep>();
@@ -34,9 +36,12 @@ public sealed class AgentHarness(AgentStore store, AgentTools tools, OpenAiAgent
             }
             var categories = await tools.CategoriesAsync(timeout.Token);
             steps.Add(new("list_categories", $"Loaded {categories.Length} incident categories.", DateTime.UtcNow));
-            var result = model.Enabled
-                ? await model.RunAsync(request, source, categories, tools, officerId, isAdmin, steps, timeout.Token)
-                : LocalDraft(request, source, steps);
+            var result = run.Mode switch
+            {
+                "codex" => await codex.RunAsync(request, source, categories, steps, timeout.Token),
+                "openai" => await model.RunAsync(request, source, categories, tools, officerId, isAdmin, steps, timeout.Token),
+                _ => LocalDraft(request, source, steps)
+            };
             ValidateResult(result, request.RecordId, categories, source?.Location ?? request.Notes);
             steps.Add(new("validate_draft", "Checked required fields, category and source references. Ready for officer review.", DateTime.UtcNow));
             run.ResultJson = JsonSerializer.Serialize(result, AgentJson.Options);

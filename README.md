@@ -22,11 +22,25 @@ The workspace opens at `/` or `/workspace.html`. Staff can sign in at `/index.ht
 
 ## Enable AI
 
-Without a key, the app uses **Local assistance**: verbatim extraction and an administrative verification checklist. This mode performs no model calls and does not claim to summarize or infer facts.
+### Use your Codex sign-in on this laptop
 
-Configure the server with `OPENAI_API_KEY` (or .NET user secrets `AI:ApiKey`) and restart. For example, use the normal secret manager or environment settings of your host. Never put keys in HTML, browser storage or tracked configuration. `AI:Model` defaults to `gpt-5.4-mini`; override it with `AI__Model` for another Responses API model that supports function calling and strict structured output.
+Run BlotterSync under the same OS account you use for Codex. `codex login status` should report **Logged in using ChatGPT**. If needed, use `codex login` and choose ChatGPT. From the repository root, start the local app:
 
-The AI path sends the selected narrative or intake notes and category names to OpenAI. It uses `store: false`, a strict output schema and two allowlisted read-only tools. There are no shell, SQL, web or write tools. Provider errors remain visible failures rather than silently switching to local extraction. No live provider call is part of the test suite; provider behavior is exercised with fake HTTP responses.
+```powershell
+$env:AI__Provider = 'codex'
+$env:AI__CodexExecutable = (Get-Command codex.exe).Source
+dotnet run --project net8/BlotterSync/BlotterSync.csproj --launch-profile http
+```
+
+**Connections** shows **Local Codex is configured**. Each draft uses a fresh, ephemeral `codex exec` session and counts toward the signed-in account's Codex usage. The CLI manages its own credentials. `AI__CodexExecutable` is optional if the native executable is on the server process's PATH. Set `AI__CodexModel` to select a model available to your account, or leave it unset to use the CLI default. If your sign-in uses the OS credential store, set `AI__CodexCredentialStore=keyring`.
+
+Use this mode with the laptop server bound to localhost. Every authorized officer on that server uses the same Codex account. Codex runs locally and sends the selected incident details or intake notes and the category names to OpenAI for inference. The harness reads and authorizes the evidence before invoking Codex, then validates the returned JSON and requires officer review.
+
+### Use the OpenAI API or local extraction
+
+With `AI__Provider` unset, configure `OPENAI_API_KEY` or the .NET user secret `AI:ApiKey` and restart. `AI__Model` defaults to `gpt-5.4-mini`. The Responses API path uses `store: false`, a strict output schema and two allowlisted read-only tools.
+
+With neither provider configured, **Local assistance** extracts supplied text and adds a verification checklist. A configured provider that fails leaves a failed run with an error in the workspace.
 
 ## How review works
 
