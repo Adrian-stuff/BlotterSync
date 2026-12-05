@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { api, clearSession } from "./api";
+import { api, clearSession, download, stream } from "./api";
 import { Icon } from "./icons";
+import { ChatPage } from "./chat";
 import { Assistant, Button, Connections, History, Intake, Metrics, QueueSummary, Register, SyncLabel } from "./workspace-views";
 
 const pages = {
   overview: ["grid", "Overview", "Incident overview", "Recent records, open cases, and drafts awaiting review."],
   incidents: ["folder", "Incident register", "Incident register", "Search and review the records available to your account."],
   intake: ["spark", "Intake assistant", "Prepare an intake", "Turn the initial account into a draft you can verify and file."],
+  chat: ["chat", "Ask the assistant", "Ask the assistant", "Chat about your records. Answers show their process and cite the records they rely on."],
   history: ["history", "Agent history", "Agent history", "Review your drafts, sources, and previous decisions."],
   settings: ["sync", "Connections", "Workspace connections", "Check your database connection and draft provider."],
 };
@@ -93,6 +95,9 @@ function Desk({ token, endSession }) {
   const [selected, setSelected] = useState(null);
   const [run, setRun] = useState(null);
   const [running, setRunning] = useState(false);
+  const [liveSteps, setLiveSteps] = useState([]);
+  const [chatting, setChatting] = useState(false);
+  const [chatContext, setChatContext] = useState(null);
   const [reviewing, setReviewing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [intake, setIntake] = useState(emptyIntake);
@@ -103,6 +108,14 @@ function Desk({ token, endSession }) {
   const call = useCallback(async (path, options) => {
     try {
       return await api(path, { ...options, token });
+    } catch (error) {
+      if (error.status === 401 && localStorage.getItem("jwtToken") === token) endSession(true);
+      throw error;
+    }
+  }, [token, endSession]);
+  const guarded = useCallback(async (operation, path, options) => {
+    try {
+      return await operation(path, { ...options, token });
     } catch (error) {
       if (error.status === 401 && localStorage.getItem("jwtToken") === token) endSession(true);
       throw error;
@@ -147,7 +160,9 @@ function Desk({ token, endSession }) {
 
   const categoryIndex = React.useMemo(() => new Map(data?.categories.map(entry => [entry.categoryId, entry.name])), [data?.categories]);
   const category = useCallback(record => categoryIndex.get(record.categoryId) || "Uncategorized incident", [categoryIndex]);
-  const locked = running || reviewing || filing;
+  const locked = running || reviewing || filing || chatting;
+  const streamChat = useCallback(options => guarded(stream, "/api/agent/chat/stream", options), [guarded]);
+  const clearChatContext = useCallback(() => setChatContext(null), []);
   function focusAfterRender(id) {
     requestAnimationFrame(() => document.getElementById(id)?.focus());
   }
@@ -189,14 +204,21 @@ function Desk({ token, endSession }) {
     pending.current = controller;
     setError("");
     setRun(null);
+    setLiveSteps([]);
     setRunning(true);
     scrollAssistant();
     try {
-      const result = await call("/api/agent/runs", {
-        method: "POST", signal: controller.signal,
+      let result = null;
+      await guarded(stream, "/api/agent/runs/stream", {
+        signal: controller.signal,
         data: { workflow, recordId: workflow === "incident_summary" ? record.recordId : null,
           notes: workflow === "intake_draft" ? intake.notes : "" },
+        onEvent: event => {
+          if (event.type === "step") setLiveSteps(previous => [...previous, event.step]);
+          if (event.type === "run") result = event.run;
+        },
       });
+      if (!result) throw new Error("The assistant stopped before returning a draft. Check Agent history for the run.");
       rememberRun(result);
     } catch (error) {
       if (error.name === "AbortError") setToast("Request cancelled. Check Agent history for the run.");
@@ -259,6 +281,17 @@ function Desk({ token, endSession }) {
       setFiling(false);
     }
   }
+  async function exportRuns(options = {}) {
+    const { id, format = "markdown", scope = "mine" } = options;
+    const path = id ? "/api/agent/runs/" + encodeURIComponent(id) + "/export?format=" + format
+      : "/api/agent/runs/export?format=" + format + "&scope=" + scope;
+    try {
+      await guarded(download, path);
+      setToast("Export downloaded. It contains confidential incident details.");
+    } catch (error) {
+      setError(error.message);
+    }
+  }
   async function refresh() {
     if (refreshing) return;
     setRefreshing(true);
@@ -283,6 +316,8 @@ function Desk({ token, endSession }) {
     summarize: () => generate("incident_summary"), intake: () => navigate("intake"), review, select: chooseRecord,
     pick: () => { if (page !== "overview" && page !== "incidents") navigate("incidents"); focusAfterRender("record-search"); },
     retry: () => run.workflow === "incident_summary" ? generate(run.workflow, records.find(r => r.recordId === run.recordId)) : navigate("intake"),
+    exportRun: format => exportRuns({ id: run.id, format }),
+    chat: record => { if (!locked) { navigate("chat"); setChatContext(record); } },
     restore: result => { restore(result); setToast("Draft restored. Verify the filing fields before creating an incident."); },
   };
   return <div className="app-shell">
@@ -316,17 +351,21 @@ function Desk({ token, endSession }) {
         <div className="page-heading"><div><h1>{heading}</h1><p>{description}</p></div>
           {page !== "intake" && <Button kind="primary" icon="plus" onClick={() => navigate("intake")}>New incident</Button>}</div>
         {page === "overview" && <Metrics records={records} />}
-        {page === "settings" ? <Connections sync={sync} agent={agent} refresh={refresh} refreshing={refreshing} /> : <div className="workspace-grid">
+        {page === "chat" ? <ChatPage call={call} streamChat={streamChat} records={records} agent={agent}
+          context={chatContext} clearContext={clearChatContext} setBusy={setChatting}
+          exportRun={id => exportRuns({ id, format: "markdown" })}
+          openRecord={record => { setPage("incidents"); setSelected(record); setRun(null); scrollAssistant(); }} />
+        : page === "settings" ? <Connections sync={sync} agent={agent} refresh={refresh} refreshing={refreshing} /> : <div className="workspace-grid">
           <div className="min-w-0">
             {page === "intake" ? <Intake fields={intake} setFields={setIntake} categories={categories} model={agent.mode}
               generate={() => generate("intake_draft")} file={fileIncident} busy={running || reviewing} message={fileError} filing={filing} />
-              : page === "history" ? <History runs={runs} refresh={refresh} refreshing={refreshing}
+              : page === "history" ? <History runs={runs} refresh={refresh} refreshing={refreshing} agent={agent} exportRuns={exportRuns}
                 onRun={result => { if (!locked) { setSelected(null); setRun(result); scrollAssistant(); } }} />
               : <Register key={page} records={records} overview={page === "overview"} category={category} onSelect={chooseRecord} onAll={() => navigate("incidents")} />}
             {page === "overview" && <QueueSummary records={records} runs={runs} sync={sync} />}
           </div>
           <aside ref={assistant} className="panel assistant-panel" aria-label="Desk assistant">
-            <Assistant model={agent.mode} selected={selected} run={run} running={running} records={records}
+            <Assistant model={agent.mode} selected={selected} run={run} running={running} records={records} liveSteps={liveSteps}
               reviewing={reviewing} category={category} actions={actions} />
           </aside>
         </div>}

@@ -9,8 +9,15 @@ public sealed class CodexAgent(IConfiguration config)
     public bool Enabled => string.Equals(config["AI:Provider"], "codex", StringComparison.OrdinalIgnoreCase);
     public string? Model => config["AI:CodexModel"];
 
-    public async Task<AgentResult> RunAsync(AgentRequest request, IncidentSource? source, string[] categories,
-        List<AgentStep> steps, CancellationToken ct)
+    public async Task<AgentResult> RunAsync(AgentEvidence evidence, AgentTrace trace, CancellationToken ct)
+        => AgentDraft.ParseDraft(await CompleteAsync(AgentDraft.Instructions, AgentDraft.SerializeEvidence(evidence), AgentDraft.Schema, trace, ct),
+            Model ?? "Codex", trace);
+
+    public async Task<ChatReply> ChatAsync(string evidence, AgentTrace trace, CancellationToken ct)
+        => AgentChat.ParseReply(await CompleteAsync(AgentChat.Instructions, evidence, AgentChat.Schema, trace, ct), Model ?? "Codex", trace);
+
+    private async Task<string> CompleteAsync(string instructions, string serialized, System.Text.Json.JsonElement schemaJson,
+        AgentTrace trace, CancellationToken ct)
     {
         var directory = Directory.CreateTempSubdirectory("blottersync-codex-");
         try
@@ -21,7 +28,7 @@ public sealed class CodexAgent(IConfiguration config)
                 throw new AgentFailure("Codex needs a ChatGPT sign-in. Run codex login as the account running BlotterSync, then retry.");
 
             var schema = Path.Combine(directory.FullName, "draft.schema.json");
-            await File.WriteAllTextAsync(schema, AgentDraft.Schema.GetRawText(), ct);
+            await File.WriteAllTextAsync(schema, schemaJson.GetRawText(), ct);
             var args = new List<string>
             {
                 "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
@@ -38,17 +45,19 @@ public sealed class CodexAgent(IConfiguration config)
             args.Add("-");
 
             var prompt = $"""
-                {AgentDraft.Instructions}
-                All evidence is included below. Produce the draft directly from it. Do not use tools.
+                {instructions}
+                All evidence is included below. Produce the answer directly from it. Do not use tools.
 
                 Evidence as JSON:
-                {AgentDraft.SerializeEvidence(request, source, categories)}
+                {serialized}
                 """;
+            trace.Log("user", "evidence", serialized);
+            trace.Begin();
             var reply = await InvokeAsync(directory.FullName, args, prompt, ct);
             if (reply.ExitCode != 0)
                 throw new AgentFailure("Codex could not finish the draft. Check your ChatGPT sign-in, Codex usage limits and connection, then retry.");
 
-            return AgentDraft.ParseDraft(reply.Output.Trim(), Model ?? "Codex", steps);
+            return reply.Output.Trim();
         }
         catch (Win32Exception)
         {

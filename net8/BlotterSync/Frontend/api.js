@@ -54,3 +54,39 @@ export function when(value, options = {}) {
     timeZone: "Asia/Manila", month: "short", day: "numeric", ...options,
   }).format(date);
 }
+
+// Reads a newline-delimited JSON stream and passes each parsed event to onEvent.
+export async function stream(path, { onEvent, ...options } = {}) {
+  const response = await request(path, { ...options, method: "POST" });
+  const emit = event => {
+    if (event.type === "error") throw new RequestError(event.error, 400);
+    onEvent(event);
+  };
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+    let newline;
+    while ((newline = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      if (line) emit(JSON.parse(line));
+    }
+    if (done) break;
+  }
+  if (buffer.trim()) emit(JSON.parse(buffer));
+}
+
+// Downloads an authenticated file without putting the token in a URL.
+export async function download(path, options) {
+  const response = await request(path, options);
+  const name = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(response.headers.get("Content-Disposition") || "")?.[1] || "export.txt";
+  const url = URL.createObjectURL(await response.blob());
+  const link = Object.assign(document.createElement("a"), { href: url, download: decodeURIComponent(name) });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

@@ -867,12 +867,12 @@ tr:last-child td {
   cursor: pointer;
   font-weight: 600;
 }
-.trace ol {
+.timeline {
   padding: 0;
   list-style: none;
   margin: 15px 0 0;
 }
-.trace li {
+.timeline-step {
   position: relative;
   padding: 0 0 16px 22px;
   font-size: 0.8125rem;
@@ -881,7 +881,10 @@ tr:last-child td {
   border-left: 1px solid #dce5f2;
   margin-left: 5px;
 }
-.trace li:before {
+.timeline-step:last-child {
+  padding-bottom: 0;
+}
+.timeline-step:before {
   content: "";
   width: 7px;
   height: 7px;
@@ -892,13 +895,118 @@ tr:last-child td {
   top: 4px;
   left: -4px;
 }
-.trace strong {
-  display: block;
+.timeline-step.phase-retrieve:before {
+  background: #1f8a70;
+}
+.timeline-step.phase-generate:before {
+  background: #7a4fd0;
+}
+.timeline-step.outcome-retry:before {
+  background: #c27c0e;
+}
+.timeline-step.outcome-failed:before {
+  background: #c0392b;
+}
+.timeline-step.pending:before {
+  background: #c7d3e6;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .timeline-step.pending:before,
+  .loading-bar:after {
+    animation: none;
+  }
+}
+.timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.timeline-head strong {
   font-weight: 600;
   color: #304765;
 }
-.trace li:last-child {
-  padding-bottom: 0;
+.timeline-phase {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #6b7d96;
+}
+.timeline-time {
+  margin-left: auto;
+  font-size: 0.75rem;
+  color: #6b7d96;
+}
+.timeline-step p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+.timeline-step .loading-bar {
+  margin-top: 8px;
+}
+.timeline-hits {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.timeline-hits li {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #fbfcfe;
+}
+.hit-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+}
+.hit-head strong {
+  color: #304765;
+}
+.hit-score {
+  margin-left: auto;
+  font-size: 0.75rem;
+  color: #1f8a70;
+  font-weight: 600;
+}
+.hit-excerpt {
+  display: block;
+  margin-top: 4px;
+  color: #52647e;
+  overflow-wrap: anywhere;
+}
+.trace-export {
+  margin-top: 14px;
+  align-items: center;
+}
+.export-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 0 16px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 8px;
+}
+.export-bar span strong {
+  display: block;
+  font-size: 0.875rem;
+  color: var(--ink);
+}
+.export-bar small {
+  font-size: 0.8125rem;
+  color: var(--muted);
 }
 .run-mode {
   font-size: 0.75rem;
@@ -1454,4 +1562,177 @@ tr:last-child td {
   .mobile-only {
     display: none;
   }
+}
+.chat-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: min(720px, calc(100dvh - 220px));
+  padding: 0;
+  overflow: hidden;
+}
+.chat-toolbar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.chat-toolbar select {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 10px;
+  background: white;
+  color: var(--ink);
+}
+.chat-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  font-size: 0.8125rem;
+  color: #445b7a;
+  background: #f4f7fc;
+  border-bottom: 1px solid var(--line);
+}
+.chat-context strong {
+  color: var(--ink);
+}
+.chat-thread {
+  flex: 1;
+  min-height: 280px;
+  max-height: calc(100dvh - 330px);
+  overflow-y: auto;
+  padding: 20px 16px;
+  overscroll-behavior: contain;
+}
+.chat-empty {
+  max-width: 520px;
+  margin: 24px auto;
+  text-align: center;
+}
+.chat-empty h2 {
+  font-size: 1.125rem;
+  margin: 12px 0 6px;
+}
+.chat-empty p {
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: var(--muted);
+  margin: 0 0 18px;
+}
+.chat-empty .assistant-symbol {
+  margin: 0 auto;
+}
+.chat-suggestions {
+  display: grid;
+  gap: 8px;
+  text-align: left;
+}
+.chat-messages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+.chat-message {
+  display: grid;
+  gap: 5px;
+  max-width: min(640px, 92%);
+}
+.chat-message.from-officer {
+  justify-self: end;
+  justify-items: end;
+}
+.chat-author {
+  font-size: 0.75rem;
+  color: #6b7d96;
+}
+.chat-bubble {
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #f1f5fa;
+  color: var(--ink);
+}
+.from-officer .chat-bubble {
+  background: var(--blue);
+  color: white;
+  border-bottom-right-radius: 4px;
+}
+.from-assistant .chat-bubble {
+  border-bottom-left-radius: 4px;
+}
+.chat-bubble.typing {
+  color: #52647e;
+  font-size: 0.8125rem;
+  font-style: italic;
+}
+.chat-citations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.citation {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 3px 10px;
+  border: 1px solid #cfdbee;
+  border-radius: 999px;
+  background: white;
+  color: #2a4f9c;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.citation:hover:not(:disabled) {
+  background: #eef3fc;
+}
+.citation:disabled {
+  color: #8a99ad;
+  cursor: default;
+}
+.citation .icon {
+  width: 13px;
+  height: 13px;
+}
+.chat-error {
+  margin: 14px 0 0;
+}
+.chat-composer {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  padding: 12px 16px 6px;
+  border-top: 1px solid var(--line);
+}
+.chat-composer textarea {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  min-height: 46px;
+  max-height: 200px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 1rem;
+  color: var(--ink);
+}
+.chat-composer textarea:focus {
+  outline: 2px solid #b7c9ef;
+  border-color: var(--blue);
+}
+.chat-footnote {
+  margin: 0;
+  padding: 0 16px 12px;
+  font-size: 0.75rem;
+  color: #6b7d96;
 }

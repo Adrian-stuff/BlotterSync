@@ -126,15 +126,23 @@ export function Intake({ fields, setFields, categories, model, generate, file, b
   </section>;
 }
 
-export function History({ runs, onRun, refresh, refreshing }) {
+export function History({ runs, onRun, refresh, refreshing, agent, exportRuns }) {
   return <section className="panel">
     <div className="panel-heading"><div><h2>Recent runs</h2><p>Your last 50 drafts and review decisions.</p></div>
       <Button kind="quiet" onClick={refresh} disabled={refreshing}>Refresh</Button></div>
+    <div className="export-bar">
+      <span><strong>Export run log</strong><small>Each run's steps, retrieved records, draft and {agent.promptLog ? "prompt log" : "results (prompt logging is off)"}. Contains confidential details.</small></span>
+      <div className="button-row">
+        <Button kind="quiet" icon="file" onClick={() => exportRuns({ format: "markdown" })} disabled={!runs.length}>Markdown</Button>
+        <Button kind="quiet" icon="file" onClick={() => exportRuns({ format: "jsonl" })} disabled={!runs.length}>JSON Lines</Button>
+        {agent.canExportAll && <Button kind="quiet" icon="shield" onClick={() => exportRuns({ format: "markdown", scope: "all" })}>All officers</Button>}
+      </div>
+    </div>
     {runs.length > 0 ? <div className="table-wrap"><table className="history-table">
       <thead><tr><th scope="col">Draft</th><th scope="col">Status</th><th scope="col">Created</th></tr></thead>
       <tbody>{runs.map(run => <tr key={run.id}>
         <td><button className="incident-link" onClick={() => onRun(run)}>{run.result?.title || (run.workflow === "intake_draft" ? "Intake draft" : "Incident brief")}</button>
-          <span className="tracking">{usesAi(run.mode) ? "AI generated" : "Local extraction"}</span></td>
+          <span className="tracking">{usesAi(run.mode) ? "AI generated" : "Local extraction"} · {run.steps.length} steps{run.attempts > 1 ? " · repaired" : ""}</span></td>
         <td><Badge status={run.status} /></td><td className="tracking">{when(run.createdAt, { hour: "2-digit", minute: "2-digit" })}</td>
       </tr>)}</tbody></table></div> : <div className="empty"><h3>Your first draft starts at the desk</h3>
         Summarize a record or prepare an intake. Its sources and your review decision will appear here.</div>}
@@ -171,10 +179,37 @@ function AssistantHeading({ icon, title, detail, close, closeLabel }) {
   </div>;
 }
 
-export function Assistant({ model, selected, run, running, records, category, reviewing, actions }) {
+const phases = { plan: "Plan", read: "Read", retrieve: "Retrieve", generate: "Generate", validate: "Validate", step: "Step" };
+
+function seconds(ms) {
+  return ms == null ? "" : ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(1) + " s";
+}
+
+export function Timeline({ steps, live = false }) {
+  if (!steps.length && !live) return <p className="assistant-note">No steps were recorded for this run.</p>;
+  return <ol className={"timeline" + (live ? " live" : "")} aria-live={live ? "polite" : undefined}>
+    {steps.map((step, i) => {
+      const label = phases[step.phase] || phases.step;
+      return <li key={i} className={"timeline-step phase-" + (step.phase || "step") + (step.outcome && step.outcome !== "ok" ? " outcome-" + step.outcome : "")}>
+        <div className="timeline-head"><span className="timeline-phase">{label}</span>
+          <strong>{step.tool.replaceAll("_", " ")}</strong>
+          {step.durationMs != null && <span className="timeline-time tabular-nums">{seconds(step.durationMs)}</span>}</div>
+        <p>{step.detail}</p>
+        {step.hits?.length > 0 && <ul className="timeline-hits">{step.hits.map(hit => <li key={hit.recordId}>
+          <span className="hit-head"><strong>{hit.trackingNumber}</strong><span>{hit.category} · {hit.status}</span>
+            <span className="hit-score tabular-nums" title="BM25 relevance score">{hit.score.toFixed(2)}</span></span>
+          <span className="hit-excerpt">{hit.excerpt}</span></li>)}</ul>}
+      </li>;
+    })}
+    {live && <li className="timeline-step pending"><div className="timeline-head"><span className="timeline-phase">Working</span>
+      <strong>{steps.length ? "Next step" : "Starting the run"}</strong></div><div className="loading-bar" /></li>}
+  </ol>;
+}
+
+export function Assistant({ model, selected, run, running, records, category, reviewing, actions, liveSteps = [] }) {
   if (running) return <>
-    <AssistantHeading icon="spark" title="Preparing your draft" detail={usesAi(model) ? "AI assistance" : "Local extraction"} />
-    <div className="loading-state" role="status"><div className="loading-bar" /><p>Reading the source and preparing a draft for your review.</p>
+    <AssistantHeading icon="spark" title="Preparing your draft" detail={usesAi(model) ? "AI assistance · live process" : "Local extraction · live process"} />
+    <div className="loading-state" role="status"><Timeline steps={liveSteps} live />
       <Button onClick={actions.cancel}>Cancel request</Button></div>
   </>;
   if (run) return <Draft run={run} records={records} reviewing={reviewing} actions={actions} />;
@@ -184,6 +219,7 @@ export function Assistant({ model, selected, run, running, records, category, re
     <div className="detail-meta">{selected.location}<br />{when(selected.incidentDate, { year: "numeric", hour: "2-digit", minute: "2-digit" })} · Philippine time</div>
     <div className="narrative">{selected.narrative}</div>
     <div className="result-block"><Button kind="primary" className="full-width" icon="spark" onClick={actions.summarize}>Prepare incident brief</Button>
+      <Button className="full-width" icon="chat" onClick={() => actions.chat(selected)}>Ask about this incident</Button>
       <div className="assistant-note">{usesAi(model) ? "The selected record will be shared with the AI provider. Review the draft before accepting."
         : "Local assistance extracts this narrative and provides a verification checklist."}</div></div>
   </>;
@@ -192,6 +228,7 @@ export function Assistant({ model, selected, run, running, records, category, re
     <h3>Prepare a brief or intake</h3><p>Review the source, draft, and details to verify in one place.</p>
     <button className="workflow-option" onClick={actions.pick}><Icon name="file" /><span>Summarize an incident<small>Start with a record from your register</small></span><Icon name="chevron" /></button>
     <button className="workflow-option" onClick={actions.intake}><Icon name="spark" /><span>Prepare an intake<small>Shape initial notes into a clear account</small></span><Icon name="chevron" /></button>
+    <button className="workflow-option" onClick={() => actions.chat(null)}><Icon name="chat" /><span>Ask the assistant<small>Chat about your records with cited answers</small></span><Icon name="chevron" /></button>
     <div className="assistant-note">{usesAi(model) ? "Verify each detail before accepting an AI draft." : "Local mode extracts supplied text."}</div>
   </>;
 }
@@ -230,8 +267,14 @@ function Draft({ run, records, reviewing, actions }) {
       </div>
     </>}
     <details key={run.id} className="trace" open={run.status === "failed" || undefined}>
-      <summary>View tool activity · {run.steps.length} steps</summary>
-      <ol>{run.steps.map((step, i) => <li key={i}><strong>{step.tool.replaceAll("_", " ")}</strong>{step.detail}</li>)}</ol>
+      <summary>Agent process · {run.steps.length} steps{run.attempts > 1 ? " · repaired after validation" : ""}
+        {run.completedAt && " · " + seconds(new Date(run.completedAt) - new Date(run.createdAt))}</summary>
+      <Timeline steps={run.steps} />
+      <div className="button-row trace-export">
+        <Button kind="quiet" icon="file" onClick={() => actions.exportRun("markdown")}>Download log</Button>
+        <Button kind="quiet" onClick={() => actions.exportRun("json")}>JSON</Button>
+        {!run.hasPromptLog && <span className="tracking">No prompt log stored for this run.</span>}
+      </div>
     </details>
   </>;
 }

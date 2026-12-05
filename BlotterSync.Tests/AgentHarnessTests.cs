@@ -70,11 +70,12 @@ public sealed class AgentHarnessTests
         await using var f = new Fixture();
         f.Store.Runs.Add(new AgentRun { OfficerId = 1, Workflow = "intake_draft", Status = "accepted" });
         await f.Store.SaveChangesAsync();
-        await f.Store.Database.ExecuteSqlRawAsync("ALTER TABLE \"Runs\" DROP COLUMN \"SourceNotes\";");
+        foreach (var column in new[] { "SourceNotes", "TranscriptJson", "Attempts", "CompletedAt" })
+            await f.Store.Database.ExecuteSqlRawAsync($"ALTER TABLE \"Runs\" DROP COLUMN \"{column}\";");
         f.Store.ChangeTracker.Clear();
         await f.Store.InitializeAsync();
         var run = await f.Store.Runs.AsNoTracking().SingleAsync();
-        Assert.Equal("accepted", run.Status); Assert.Null(run.SourceNotes);
+        Assert.Equal("accepted", run.Status); Assert.Null(run.SourceNotes); Assert.Null(run.TranscriptJson); Assert.Equal(0, run.Attempts);
         await f.Store.InitializeAsync(); // Repeated startup is idempotent.
     }
     [Fact] public void Explicit_sqlite_does_not_activate_cloud_sync_from_an_environment_url()
@@ -87,14 +88,17 @@ public sealed class AgentHarnessTests
         var run = await f.Harness().RunAsync(Summary(), 1, false, default);
         Assert.Equal("needs_review", run.Status); Assert.Equal("local", run.Mode);
         Assert.Equal((await f.Data.BlotterRecords.SingleAsync()).Narrative, run.Result!.Summary);
-        Assert.Equal([1], run.Result.SourceRecordIds); Assert.Equal(4, run.Steps.Count);
+        Assert.Equal([1], run.Result.SourceRecordIds);
+        Assert.Equal(["plan", "read", "read", "retrieve", "generate", "validate"], run.Steps.Select(s => s.Phase));
+        Assert.All(run.Steps, s => Assert.NotNull(s.DurationMs));
         Assert.Single(await f.Store.Runs.ToListAsync());
     }
     [Fact] public async Task Other_officers_source_is_not_exposed_even_to_the_model()
     {
         await using var f = new Fixture(); var provider = new Responses(Final());
         var run = await f.Harness(provider).RunAsync(Summary(), 2, false, default);
-        Assert.Equal("failed", run.Status); Assert.Null(run.Result); Assert.Empty(provider.Requests); Assert.Empty(run.Steps);
+        Assert.Equal("failed", run.Status); Assert.Null(run.Result); Assert.Empty(provider.Requests);
+        Assert.DoesNotContain(run.Steps, s => s.Phase is "read" or "retrieve" or "generate");
     }
 
     [Fact] public async Task Codex_preserves_source_scope_and_fails_without_falling_back()
@@ -128,7 +132,10 @@ public sealed class AgentHarnessTests
         f.Store.ChangeTracker.Clear();
         Assert.Equal(run.SourceNotes, (await f.Store.Runs.AsNoTracking().SingleAsync()).SourceNotes);
         Assert.Equal("A bag is missing.", run.Result!.Summary); Assert.Empty(run.Result.SourceRecordIds);
-        Assert.Equal("", run.Result.Location); Assert.Equal("", run.Result.SuggestedCategory);
+        Assert.Equal("", run.Result.Location);
+        // The category comes from a related record found by retrieval, never the record itself as a citation.
+        Assert.Equal("Lost and Found", run.Result.SuggestedCategory);
+        Assert.Equal(1, Assert.Single(run.Steps.Single(s => s.Phase == "retrieve").Hits!).RecordId);
         Assert.Equal(1, await f.Data.BlotterRecords.CountAsync());
     }
     [Fact] public async Task Tool_loop_executes_allowed_tool_and_sends_result_back()
@@ -171,14 +178,107 @@ public sealed class AgentHarnessTests
     }
     [Fact] public void Unknown_categories_and_invented_locations_are_rejected()
     {
-        Assert.Throws<AgentFailure>(() => AgentHarness.ValidateResult(ValidResult() with { SuggestedCategory = "Unknown" }, 1, ["Lost and Found"], "Malanday hall"));
-        Assert.Throws<AgentFailure>(() => AgentHarness.ValidateResult(ValidResult() with { Location = "Elsewhere" }, 1, ["Lost and Found"], "Malanday hall"));
+        Assert.Throws<AgentValidationFailure>(() => AgentHarness.ValidateResult(ValidResult() with { SuggestedCategory = "Unknown" }, 1, ["Lost and Found"], "Malanday hall"));
+        Assert.Throws<AgentValidationFailure>(() => AgentHarness.ValidateResult(ValidResult() with { Location = "Elsewhere" }, 1, ["Lost and Found"], "Malanday hall"));
     }
     [Fact] public async Task A_cancelled_run_remains_in_the_audit_store()
     {
         await using var f = new Fixture(); var provider = new CancellingResponse();
         var run = await f.Harness(provider).RunAsync(Summary(), 1, false, default);
         Assert.Equal("cancelled", run.Status); Assert.Equal("cancelled", (await f.Store.Runs.SingleAsync()).Status);
+    }
+    [Fact] public async Task Retrieval_stays_within_officer_scope_and_excludes_the_source()
+    {
+        await using var f = new Fixture();
+        f.Data.BlotterRecords.Add(new BlotterRecord { RecordId = 2, DeskOfficerId = 2, CategoryId = 1, TrackingNumber = "TEST-2", Location = "Market", Narrative = "A bag was reported missing near the market.", Status = "Pending", IncidentDate = DateTime.UtcNow });
+        f.Data.BlotterRecords.Add(new BlotterRecord { RecordId = 3, DeskOfficerId = 1, CategoryId = 1, TrackingNumber = "TEST-3", Location = "Hall", Narrative = "A missing bag was turned in.", Status = "Resolved", IncidentDate = DateTime.UtcNow });
+        await f.Data.SaveChangesAsync();
+        var hits = await f.Tools.SearchSimilarAsync("missing bag", 1, false, 1, 5, default);
+        Assert.Equal([3], hits.Select(h => h.RecordId));
+        var all = await f.Tools.SearchSimilarAsync("missing bag", 1, true, null, 5, default);
+        Assert.Equal(3, all.Length);
+        Assert.Empty(await f.Tools.SearchSimilarAsync("the and for", 1, true, null, 5, default));
+    }
+    [Fact] public async Task Invalid_draft_is_repaired_once_with_the_validation_error()
+    {
+        await using var f = new Fixture();
+        var provider = new Responses(Final(ValidResult() with { SuggestedCategory = "Invented" }), Final());
+        var run = await f.Harness(provider).RunAsync(Summary(), 1, false, default);
+        Assert.Equal("needs_review", run.Status); Assert.Equal(2, run.Attempts); Assert.Equal(2, provider.Requests.Count);
+        Assert.Contains("unknown incident category", provider.Requests[1]);
+        Assert.Contains(run.Steps, s => s.Outcome == "retry");
+    }
+    [Fact] public async Task Prompt_log_is_stored_and_exported_with_the_process()
+    {
+        await using var f = new Fixture(); var provider = new Responses(Call("read_incident", "{\"recordId\":1}"), Final());
+        var view = await f.Harness(provider).RunAsync(Summary(), 1, false, default);
+        Assert.True(view.HasPromptLog); Assert.NotNull(view.CompletedAt);
+        var export = AgentHarness.Export(await f.Store.Runs.AsNoTracking().SingleAsync());
+        Assert.Equal(["system", "user", "tool_call", "tool_result", "assistant"], export.PromptLog.Select(e => e.Role));
+        var markdown = AgentExport.Markdown([export], DateTime.UtcNow);
+        Assert.Contains("### Process", markdown); Assert.Contains("### Prompt log", markdown); Assert.Contains("TEST-1", markdown);
+        var line = Assert.Single(AgentExport.JsonLines([export]).Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        Assert.Equal(view.Id, JsonDocument.Parse(line).RootElement.GetProperty("run").GetProperty("id").GetString());
+    }
+    [Fact] public async Task Steps_are_published_live_in_order()
+    {
+        await using var f = new Fixture(); var seen = new List<string>();
+        var run = await f.Harness().RunAsync(Summary(), 1, false, default, step => seen.Add(step.Tool));
+        Assert.Equal(run.Steps.Select(s => s.Tool), seen);
+    }
+    private static string Reply(string answer, params int[] cited) => JsonSerializer.Serialize(new { status = "completed", output = new[] { new { type = "message", content = new[] { new { type = "output_text", text = JsonSerializer.Serialize(new ChatReply(answer, cited), AgentJson.Options) } } } } });
+    private async Task AddOtherOfficersRecord(Fixture f)
+    {
+        f.Data.BlotterRecords.Add(new BlotterRecord { RecordId = 2, DeskOfficerId = 2, CategoryId = 1, TrackingNumber = "TEST-2", Location = "Market", Narrative = "A bag was reported missing near the market.", Status = "Pending", IncidentDate = DateTime.UtcNow });
+        await f.Data.SaveChangesAsync();
+    }
+
+    [Fact] public async Task Local_chat_answers_with_retrieved_citations_and_keeps_turns()
+    {
+        await using var f = new Fixture(); await AddOtherOfficersRecord(f);
+        var harness = f.Harness();
+        var first = await harness.ChatAsync(new() { Message = "Any missing bag reports?" }, 1, false, default);
+        Assert.Null(first.Error); Assert.Equal("open", first.Status);
+        Assert.Equal(["user", "assistant"], first.Messages.Select(m => m.Role));
+        Assert.Equal([1], first.Messages[1].Citations!.Select(c => c.RecordId)); // Officer 2's record stays out of scope.
+        Assert.Contains("TEST-1", first.Messages[1].Content); Assert.DoesNotContain("TEST-2", first.Messages[1].Content);
+        var second = await harness.ChatAsync(new() { ConversationId = first.Id, Message = "And noise complaints?" }, 1, false, default);
+        Assert.Equal(first.Id, second.Id); Assert.Equal(4, second.Messages.Count);
+        Assert.Equal([1, 2], second.Steps.Select(s => s.Turn!.Value).Distinct());
+        Assert.Single(await f.Store.Runs.ToListAsync());
+    }
+    [Fact] public async Task Chat_reads_records_in_scope_and_cites_only_what_it_read()
+    {
+        await using var f = new Fixture();
+        var provider = new Responses(Call("read_incident", "{\"recordId\":1}"), Reply("TEST-1 concerns a missing bag; ownership is unverified.", 1));
+        var chat = await f.Harness(provider).ChatAsync(new() { Message = "Tell me about TEST-1" }, 1, false, default);
+        Assert.Null(chat.Error); Assert.Equal("TEST-1", chat.Messages[1].Citations!.Single().TrackingNumber);
+        Assert.Contains(chat.Steps, s => s.Tool == "read_incident" && s.Phase == "read");
+        Assert.Contains("chat_reply", provider.Requests[0]);
+    }
+    [Fact] public async Task Chat_tool_calls_cannot_reach_another_officers_record()
+    {
+        await using var f = new Fixture(); await AddOtherOfficersRecord(f);
+        var provider = new Responses(Call("read_incident", "{\"recordId\":2}"));
+        var chat = await f.Harness(provider).ChatAsync(new() { Message = "Read record 2" }, 1, false, default);
+        Assert.NotNull(chat.Error); Assert.Single(chat.Messages); Assert.Single(provider.Requests);
+    }
+    [Fact] public async Task Invented_chat_citations_are_repaired_then_rejected()
+    {
+        await using var f = new Fixture(); var provider = new Responses(Reply("See record 99.", 99));
+        var chat = await f.Harness(provider).ChatAsync(new() { Message = "Anything else?" }, 1, false, default);
+        Assert.Equal(2, provider.Requests.Count); Assert.Contains("not read or retrieved", provider.Requests[1]);
+        Assert.NotNull(chat.Error); Assert.Equal(["user"], chat.Messages.Select(m => m.Role));
+    }
+    [Fact] public async Task Conversations_and_context_records_are_private_to_their_officer()
+    {
+        await using var f = new Fixture(); var harness = f.Harness();
+        var chat = await harness.ChatAsync(new() { Message = "missing bag", RecordId = 1 }, 1, false, default);
+        Assert.Equal(1, chat.RecordId);
+        await Assert.ThrowsAsync<AgentNotFound>(() => harness.ChatAsync(new() { ConversationId = chat.Id, Message = "hi" }, 2, false, default));
+        await Assert.ThrowsAsync<AgentFailure>(() => harness.ChatAsync(new() { Message = "hi", RecordId = 1 }, 2, false, default));
+        var markdown = AgentExport.Markdown([AgentHarness.Export(await f.Store.Runs.AsNoTracking().SingleAsync())], DateTime.UtcNow);
+        Assert.Contains("### Conversation", markdown); Assert.Contains("turn 1", markdown);
     }
     private sealed class CancellingResponse : HttpMessageHandler
     {

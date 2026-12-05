@@ -17,12 +17,24 @@ public sealed class AgentRun
     public string? SourceNotes { get; set; }
     public string? ResultJson { get; set; }
     public string StepsJson { get; set; } = "[]";
+    /// <summary>Prompt log: instructions version, evidence sent, tool calls and the model's final output text.</summary>
+    public string? TranscriptJson { get; set; }
+    public int Attempts { get; set; }
+    public DateTime? CompletedAt { get; set; }
+    /// <summary>Chat conversations only: the visible user and assistant messages.</summary>
+    public string? MessagesJson { get; set; }
 }
 public sealed class AgentStore(DbContextOptions<AgentStore> options) : DbContext(options)
 {
     public DbSet<AgentRun> Runs => Set<AgentRun>();
-    // Additive upgrade for audit stores created before intake source snapshots.
-    // Existing runs are retained; older intakes correctly have no source snapshot.
+    // Additive upgrade for audit stores created before intake source snapshots and prompt logs.
+    // Existing runs are retained; older runs correctly have no source snapshot or prompt log.
+    private static readonly (string Name, string Type)[] AddedColumns =
+    [
+        (nameof(AgentRun.SourceNotes), "TEXT NULL"), (nameof(AgentRun.TranscriptJson), "TEXT NULL"),
+        (nameof(AgentRun.Attempts), "INTEGER NOT NULL DEFAULT 0"), (nameof(AgentRun.CompletedAt), "TEXT NULL"),
+        (nameof(AgentRun.MessagesJson), "TEXT NULL")
+    ];
     public async Task InitializeAsync(CancellationToken ct = default)
     {
         await Database.EnsureCreatedAsync(ct);
@@ -33,14 +45,13 @@ public sealed class AgentStore(DbContextOptions<AgentStore> options) : DbContext
         {
             await using var command = connection.CreateCommand();
             command.CommandText = "PRAGMA table_info('Runs');";
-            bool hasSourceNotes = false;
+            var existing = new HashSet<string>(StringComparer.Ordinal);
             await using (var reader = await command.ExecuteReaderAsync(ct))
             {
-                while (await reader.ReadAsync(ct))
-                    hasSourceNotes |= reader.GetString(1) == nameof(AgentRun.SourceNotes);
+                while (await reader.ReadAsync(ct)) existing.Add(reader.GetString(1));
             }
-            if (!hasSourceNotes)
-                await Database.ExecuteSqlRawAsync("ALTER TABLE \"Runs\" ADD COLUMN \"SourceNotes\" TEXT NULL;", ct);
+            foreach (var (name, type) in AddedColumns.Where(c => !existing.Contains(c.Name)))
+                await Database.ExecuteSqlRawAsync($"ALTER TABLE \"Runs\" ADD COLUMN \"{name}\" {type};", ct);
         }
         finally { if (openedHere) await Database.CloseConnectionAsync(); }
     }
