@@ -69,7 +69,7 @@ export function clearSession() {
 }
 
 export function usesAi(mode) {
-  return mode === "codex" || mode === "openai";
+  return mode === "codex" || mode === "openai" || mode === "chatgpt";
 }
 
 export function when(value, options = {}) {

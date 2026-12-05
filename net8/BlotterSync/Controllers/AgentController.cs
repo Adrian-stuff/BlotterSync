@@ -13,17 +13,22 @@ using Microsoft.EntityFrameworkCore;
 namespace BlotterSync.Controllers;
 
 [ApiController, Authorize(Policy = "BlotterStaff"), Route("api/agent")]
-public sealed class AgentController(AgentHarness harness, AgentStore store) : ControllerBase
+public sealed class AgentController(AgentHarness harness, AgentStore store, ChatGptAuth chatgpt) : ControllerBase
 {
     private const int ExportLimit = 500;
     private int OfficerId => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
     private bool IsAdmin => User.IsInRole("Admin");
 
     [HttpGet("status")]
-    public async Task<IActionResult> Status(CancellationToken ct) => Ok(new { mode = harness.Mode, model = harness.Model,
+    public async Task<IActionResult> Status(CancellationToken ct)
+    {
+        await harness.UseOfficerAsync(OfficerId, ct);
+        return Ok(new { mode = harness.Mode, model = harness.Model,
         models = await ModelsOrDefaultAsync(ct),
+        chatgpt = await chatgpt.StatusAsync(OfficerId, ct),
         description = harness.Mode switch
         {
+            "chatgpt" => "Your ChatGPT account is connected. Drafts and chat use your own ChatGPT plan and require review.",
             "codex" => "Local Codex is configured. Drafts use the server user's ChatGPT sign-in and require review.",
             "openai" => "OpenAI is configured. Drafts require review.",
             _ => "Local assistance. Configure Codex or an OpenAI API key to enable AI summaries."
@@ -31,6 +36,7 @@ public sealed class AgentController(AgentHarness harness, AgentStore store) : Co
         maxTurns = harness.Mode == "local" ? 0 : AgentChatLoop.MaxToolCalls, timeoutSeconds = 60,
         maxAttempts = harness.Mode == "local" ? 1 : AgentHarness.MaxAttempts,
         retrievalTopK = harness.RetrievalLimit, promptLog = harness.KeepsPromptLog, canExportAll = IsAdmin });
+    }
 
     // The workspace loads this status on sign-in, so a model-list problem must not block it.
     private async Task<IReadOnlyList<AgentModelOption>> ModelsOrDefaultAsync(CancellationToken ct)
@@ -55,7 +61,7 @@ public sealed class AgentController(AgentHarness harness, AgentStore store) : Co
     [HttpPost("runs/stream"), EnableRateLimiting("agent")]
     public async Task<IActionResult> Stream(AgentRequest request, CancellationToken ct)
     {
-        try { AgentHarness.ValidateRequest(request); await harness.ResolveModelAsync(request.Model, ct); }
+        try { AgentHarness.ValidateRequest(request); await harness.UseOfficerAsync(OfficerId, ct); await harness.ResolveModelAsync(request.Model, ct); }
         catch (AgentFailure ex) { return BadRequest(new { error = ex.Message }); }
         return await StreamAsync(onStep => harness.RunAsync(request, OfficerId, IsAdmin, HttpContext.RequestAborted, onStep), "run");
     }
@@ -115,7 +121,7 @@ public sealed class AgentController(AgentHarness harness, AgentStore store) : Co
     public async Task<IActionResult> ChatStream(AgentChatRequest request, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.Message)) return BadRequest(new { error = "Enter a message." });
-        try { await harness.ResolveModelAsync(request.Model, ct); }
+        try { await harness.UseOfficerAsync(OfficerId, ct); await harness.ResolveModelAsync(request.Model, ct); }
         catch (AgentFailure ex) { return BadRequest(new { error = ex.Message }); }
         if (request.ConversationId is { } id && !await store.Runs.AnyAsync(r => r.Id == id && r.OfficerId == OfficerId && r.Workflow == "chat", ct))
             return NotFound();

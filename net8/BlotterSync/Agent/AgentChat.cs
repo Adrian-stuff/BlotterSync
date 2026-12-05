@@ -129,6 +129,7 @@ public sealed partial class AgentHarness
     {
         var question = request.Message.Trim();
         if (question.Length == 0) throw new AgentFailure("Enter a message.");
+        await UseOfficerAsync(officerId, ct);
         AgentRun run;
         if (request.ConversationId is { } id)
         {
@@ -159,14 +160,20 @@ public sealed partial class AgentHarness
         var entered = false;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         // A model that looks records up step by step needs more time than a single call.
-        var limit = Mode switch { "codex" => 180, "openai" => 90, _ => 60 };
+        var limit = Mode switch { "codex" => 180, "openai" or "chatgpt" => 90, _ => 60 };
         timeout.CancelAfter(TimeSpan.FromSeconds(limit));
         try
         {
             entered = await Slots.WaitAsync(TimeSpan.FromSeconds(2), timeout.Token);
             if (!entered) throw new AgentFailure("The assistant is busy. Try again in a moment.");
             var chosen = await ResolveModelAsync(request.Model, timeout.Token);
-            var who = Mode == "codex" ? $"local Codex ({chosen ?? codex.Model ?? "default model"})" : chosen ?? model.Model;
+            var (target, personalModel) = await PersonalAsync(chosen, timeout.Token);
+            var who = Mode switch
+            {
+                "codex" => $"local Codex ({chosen ?? codex.Model ?? "default model"})",
+                "chatgpt" => $"your ChatGPT account ({personalModel})",
+                _ => chosen ?? model.Model
+            };
             trace.Step("plan", "plan", Mode == "local"
                 ? $"Turn {turn}: {(run.RecordId is null ? "" : "re-read the conversation's incident → ")}search narratives → look up the register by status and category → list matches without a model → check every citation → reply."
                 : $"Turn {turn}: {who} decides which records to look up, one read-only step at a time (up to {AgentChatLoop.MaxToolCalls}), then answers. Every citation is checked before the reply.");
@@ -203,8 +210,8 @@ public sealed partial class AgentHarness
             ChatReply reply;
             if (Mode == "codex")
                 reply = await CodexAgentLoopAsync(question, history, context, categories, recall, officerId, isAdmin, chosen, trace, timeout.Token);
-            else if (Mode == "openai")
-                reply = await OpenAiChatAsync(question, history, context, categories, recall, officerId, isAdmin, chosen, trace, timeout.Token);
+            else if (Mode is "openai" or "chatgpt")
+                reply = await OpenAiChatAsync(question, history, context, categories, recall, officerId, isAdmin, personalModel ?? chosen, target, trace, timeout.Token);
             else
             {
                 // Local mode has no model to plan with, so the harness runs a fixed search and register lookup.
@@ -273,7 +280,7 @@ public sealed partial class AgentHarness
 
     /// <summary>OpenAI chat: the model calls the read-only tools natively; failed checks get one repair.</summary>
     private async Task<ChatReply> OpenAiChatAsync(string question, IReadOnlyList<ChatMessage> history, IncidentSource? context,
-        string[] categories, ChatRecall recall, int officerId, bool isAdmin, string? chosen, AgentTrace trace, CancellationToken ct)
+        string[] categories, ChatRecall recall, int officerId, bool isAdmin, string? chosen, ChatGptTarget? target, AgentTrace trace, CancellationToken ct)
     {
         AgentRepair? repair = null;
         for (var attempt = 1; ; attempt++)
@@ -281,7 +288,7 @@ public sealed partial class AgentHarness
             trace.Attempts = attempt;
             trace.Begin();
             var candidate = await model.ChatAsync(AgentChat.SerializeEvidence(question, history, context, categories, recall, repair),
-                tools, officerId, isAdmin, trace, ct, chosen);
+                tools, officerId, isAdmin, trace, ct, chosen, target);
             trace.Begin();
             try
             {

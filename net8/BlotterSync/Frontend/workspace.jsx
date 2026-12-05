@@ -184,6 +184,11 @@ function Desk({ token, endSession }) {
     setModelChoice(value);
     if (value) localStorage.setItem("blottersync.agentModel", value); else localStorage.removeItem("blottersync.agentModel");
   }, []);
+  // Connecting or disconnecting ChatGPT changes the provider and its models, so reload the assistant status.
+  const chatGptChanged = useCallback(message => {
+    call("/api/agent/status").then(agent => setData(previous => ({ ...previous, agent }))).catch(failure => setError(failure.message));
+    setToast(message);
+  }, [call]);
   const streamChat = useCallback(options => guarded(stream, "/api/agent/chat/stream", options), [guarded]);
   const clearChatContext = useCallback(() => setChatContext(null), []);
   const adminPage = Object.hasOwn(barangayPages, page);
@@ -404,7 +409,8 @@ function Desk({ token, endSession }) {
         context={chatContext} clearContext={clearChatContext} setBusy={setChatting}
         exportRun={id => exportRuns({ id, format: "markdown" })}
         openRecord={record => { setRegisterStatus("all"); show("incidents"); setSelected(record); setRun(null); }} />
-      : page === "settings" ? <Connections sync={sync} agent={agent} refresh={refresh} refreshing={refreshing} model={agentModel} setModel={chooseModel} /> : <div className="workspace-grid">
+      : page === "settings" ? <Connections sync={sync} agent={agent} refresh={refresh} refreshing={refreshing} model={agentModel} setModel={chooseModel}
+        call={call} onChatGpt={chatGptChanged} /> : <div className="workspace-grid">
         <div className="min-w-0">
           {page === "intake" ? <Intake fields={intake} setFields={setIntake} categories={categories} model={agent.mode}
             generate={() => generate("intake_draft")} file={fileIncident} busy={running || reviewing} message={fileError} filing={filing}

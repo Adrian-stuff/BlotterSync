@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using BlotterSync.Agent;
@@ -166,6 +167,10 @@ builder.Services.AddScoped<AgentTools>();
 builder.Services.AddScoped<AgentHarness>();
 builder.Services.AddScoped<CodexAgent>();
 builder.Services.AddHttpClient<OpenAiAgent>(client => client.Timeout = TimeSpan.FromSeconds(55));
+builder.Services.AddHttpClient<ChatGptAuth>(client => client.Timeout = TimeSpan.FromSeconds(30));
+// Officers' ChatGPT tokens are encrypted with these keys; keep them with the agent store so sign-ins survive restarts.
+builder.Services.AddDataProtection().SetApplicationName("BlotterSync")
+    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(Path.GetDirectoryName(agentPath)!, "keys")));
 builder.Services.AddRateLimiter(options => {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.AddPolicy("resident-onboarding", context => RateLimitPartition.GetFixedWindowLimiter(

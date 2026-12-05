@@ -858,3 +858,7 @@ main.chat-main { max-width: none; padding: 20px 24px 24px; }
 @media (prefers-reduced-motion: reduce) {
   *, *:before, *:after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* ChatGPT device sign-in: the one-time code the officer types at OpenAI. */
+.device-code { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 4px 0 14px; }
+.device-code > span { font-family: var(--font-mono, ui-monospace, monospace); font-size: 1.5rem; font-weight: 600; letter-spacing: 0.12em; padding: 8px 14px; border: 1px solid var(--line); border-radius: var(--r-sm); user-select: all; }

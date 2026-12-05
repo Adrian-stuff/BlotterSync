@@ -217,12 +217,74 @@ export function ModelPicker({ agent, value, onChange, disabled, id = "model-sele
   </span>;
 }
 
-export function Connections({ sync, agent, refresh, refreshing, model, setModel }) {
+// Connects the officer's own ChatGPT account with OpenAI's device-code sign-in. The server keeps the tokens.
+function ChatGptConnect({ call, status, onChange }) {
+  const [code, setCode] = useState(status?.pending || null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!code) return;
+    let stopped = false, timer;
+    const poll = async () => {
+      try {
+        const next = await call("/api/agent/chatgpt/device/poll", { method: "POST" });
+        if (stopped) return;
+        if (next.connected) { setCode(null); onChange("ChatGPT connected."); return; }
+        timer = setTimeout(poll, (next.pending?.interval || code.interval || 5) * 1000);
+      } catch (failure) {
+        if (!stopped) { setCode(null); setError(failure.message); }
+      }
+    };
+    timer = setTimeout(poll, (code.interval || 5) * 1000);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [code, call, onChange]);
+
+  async function start() {
+    setBusy(true); setError("");
+    try { setCode(await call("/api/agent/chatgpt/device", { method: "POST" })); }
+    catch (failure) { setError(failure.message); }
+    finally { setBusy(false); }
+  }
+  async function disconnect() {
+    setBusy(true); setError("");
+    try { await call("/api/agent/chatgpt", { method: "DELETE" }); onChange("ChatGPT disconnected."); }
+    catch (failure) { setError(failure.message); }
+    finally { setBusy(false); }
+  }
+  async function copy() {
+    try { await navigator.clipboard.writeText(code.userCode); setCopied(true); setTimeout(() => setCopied(false), 2000); }
+    catch { /* clipboard unavailable: the code stays visible to type */ }
+  }
+
+  return <div className="connection-row"><Icon name="chat" /><div>
+    <h3>{status.connected ? "Your ChatGPT account is connected" : "Use your own ChatGPT account"}</h3>
+    {status.connected ? <>
+      <p>Drafts and chat use {status.email || "your ChatGPT account"}{status.plan ? " (" + status.plan[0].toUpperCase() + status.plan.slice(1) + " plan)" : ""} and count against that account's ChatGPT usage limits, not the server's.</p>
+      <Button icon="close" onClick={disconnect} disabled={busy}>{busy ? "Disconnecting…" : "Disconnect ChatGPT"}</Button>
+    </> : code ? <>
+      <p>Open the OpenAI sign-in page, sign in to ChatGPT and enter this code. It expires in 15 minutes.</p>
+      <div className="device-code" aria-label="One-time code"><span translate="no">{code.userCode}</span>
+        <Button icon="file" onClick={copy}>{copied ? "Copied" : "Copy code"}</Button></div>
+      <p><a href={code.verificationUrl} target="_blank" rel="noopener noreferrer">Open OpenAI sign-in <Icon name="external" /></a></p>
+      <p className="hint" role="status">Waiting for you to approve the sign-in… If OpenAI asks, turn on device code sign-in for Codex in ChatGPT's security settings first.</p>
+      <Button onClick={() => setCode(null)}>Cancel</Button>
+    </> : <>
+      <p>Sign in with ChatGPT so the assistant runs on your own ChatGPT plan, including the free plan's Codex allowance. BlotterSync stores the sign-in encrypted on this server and never shows it to anyone.</p>
+      <Button kind="primary" icon="spark" onClick={start} disabled={busy}>{busy ? "Requesting a code…" : "Connect ChatGPT"}</Button>
+    </>}
+    {error && <p className="error" role="alert">{error}</p>}
+  </div></div>;
+}
+
+export function Connections({ sync, agent, refresh, refreshing, model, setModel, call, onChatGpt }) {
   return <section className="panel settings-body">
+    {call && agent.chatgpt?.available && <ChatGptConnect call={call} status={agent.chatgpt} onChange={onChatGpt} />}
     <div className="connection-row"><Icon name="spark" /><div>
-      <h3>{agent.mode === "codex" ? "Local Codex is configured" : agent.mode === "openai" ? "OpenAI is configured" : "Local assistance is active"}</h3>
-      <p>{agent.mode === "codex" ? "Drafts use the ChatGPT sign-in of the laptop account running the server."
-        : agent.mode === "openai" ? "Drafts are prepared with " + agent.model + "." : "Set up local Codex or an OpenAI API key on the server to generate drafts."}</p>
+      <h3>{agent.mode === "chatgpt" ? "Assistant runs on your ChatGPT account" : agent.mode === "codex" ? "Local Codex is configured" : agent.mode === "openai" ? "OpenAI is configured" : "Local assistance is active"}</h3>
+      <p>{agent.mode === "chatgpt" ? "Pick any model your ChatGPT plan offers. Disconnect to go back to the server's assistant."
+        : agent.mode === "codex" ? "Drafts use the ChatGPT sign-in of the laptop account running the server."
+        : agent.mode === "openai" ? "Drafts are prepared with " + agent.model + "." : "Connect ChatGPT above, or set up local Codex or an OpenAI API key on the server, to generate drafts."}</p>
       {usesAi(agent.mode) && <p>OpenAI receives the selected incident details or intake notes and category names.</p>}
       {setModel && <ModelPicker agent={agent} value={model} onChange={setModel} id="settings-model" />}
       <p>Every draft requires officer review. Draft requests have a {agent.timeoutSeconds}-second timeout.</p>
@@ -315,7 +377,7 @@ export function Assistant({ model, selected, run, running, records, category, re
         : "Local assistance extracts this narrative and provides a verification checklist."}</div></div>
   </>;
   return <>
-    <AssistantHeading icon="spark" title="Desk assistant" detail={model === "codex" ? "Local Codex" : usesAi(model) ? "AI connected" : "Local assistance"} />
+    <AssistantHeading icon="spark" title="Desk assistant" detail={model === "codex" ? "Local Codex" : model === "chatgpt" ? "Your ChatGPT" : usesAi(model) ? "AI connected" : "Local assistance"} />
     <h3>{idle[page]?.[0] || idle.overview[0]}</h3>
     <p>{idle[page]?.[1] || idle.overview[1]}</p>
     {page !== "incidents" && page !== "intake" && <button type="button" className="workflow-option" onClick={actions.pick}><Icon name="file" /><span>Summarize an incident<small>Start with a record from your register</small></span><Icon name="chevron" /></button>}

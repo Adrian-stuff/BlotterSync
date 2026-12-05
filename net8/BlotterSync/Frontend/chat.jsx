@@ -306,7 +306,7 @@ export function ChatPage({ call, streamChat, exportRun, records, context, clearC
           <h2>{contextRecord ? "Ask about this incident" : "Ask about your records"}</h2>
           <p>{usesAi(agent.mode)
             ? "The assistant searches and reads records within your access, then answers with the records it relied on."
-            : "Local mode searches your records and lists matches. Configure Codex or an OpenAI key for written answers."}</p>
+            : "Local mode searches your records and lists matches. Connect your ChatGPT account in Connections for written answers."}</p>
           <div className="chat-suggestions">{suggestions(contextRecord).map(item =>
             <button key={item} type="button" className="workflow-option" onClick={() => send(item)}><Icon name="spark" /><span>{item}</span></button>)}</div>
         </div> : <ol className="chat-messages">
@@ -337,7 +337,7 @@ export function ChatPage({ call, streamChat, exportRun, records, context, clearC
     <aside className="assistant-panel chat-process" aria-label="Agent process">
       <div className="assistant-top"><span className="assistant-symbol"><Icon name="spark" /></span>
         <div><h2>Agent process</h2><small>{sending ? "Live" : turns ? (allTurns ? "All turns" : "Turn " + turns) : "Waiting for a question"}
-          {" · "}{agent.mode === "codex" ? "Local Codex" : usesAi(agent.mode) ? "AI connected" : "Local search"}</small></div>
+          {" · "}{agent.mode === "codex" ? "Local Codex" : agent.mode === "chatgpt" ? "Your ChatGPT" : usesAi(agent.mode) ? "AI connected" : "Local search"}</small></div>
         <button type="button" className="icon-button ml-auto process-close" aria-label="Close agent process" onClick={() => setProcess(false)}><Icon name="close" /></button></div>
       {sending || steps.length ? <Timeline steps={steps} live={sending} />
         : <p className="assistant-note">Each answer shows its plan, retrieved records, tool calls and citation checks here.</p>}

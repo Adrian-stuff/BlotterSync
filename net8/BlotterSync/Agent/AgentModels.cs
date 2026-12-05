@@ -21,9 +21,18 @@ public sealed partial class AgentHarness
     public async Task<IReadOnlyList<AgentModelOption>> ModelsAsync(CancellationToken ct) => Mode switch
     {
         "codex" => await codex.ModelsAsync(ct),
+        "chatgpt" => await PersonalModelsAsync(ct),
         "openai" => model.Models(),
         _ => []
     };
+
+    private async Task<IReadOnlyList<AgentModelOption>> PersonalModelsAsync(CancellationToken ct)
+    {
+        var catalog = await chatgpt!.ModelsAsync(officer!.Value, ct);
+        var preferred = await chatgpt.DefaultModelAsync(officer.Value, ct);
+        return AgentModels.Merge(new AgentModelOption(null, $"Default ({catalog.FirstOrDefault(m => m.Id == preferred)?.Label ?? preferred})"),
+            catalog, config?.GetSection("AI:Models").Get<string[]>());
+    }
 
     /// <summary>Returns the requested model id when it is offered, null for the default, or fails.</summary>
     public async Task<string?> ResolveModelAsync(string? requested, CancellationToken ct)

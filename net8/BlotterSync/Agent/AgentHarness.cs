@@ -8,12 +8,31 @@ namespace BlotterSync.Agent;
 /// Every step is published live and kept with the run; the prompt log is kept for review.
 /// </summary>
 public sealed partial class AgentHarness(AgentStore store, AgentTools tools, OpenAiAgent model, CodexAgent codex,
-    ILogger<AgentHarness> logger, IConfiguration? config = null)
+    ILogger<AgentHarness> logger, IConfiguration? config = null, ChatGptAuth? chatgpt = null)
 {
     private static readonly SemaphoreSlim Slots = new(2, 2);
     public const int MaxAttempts = 2;
-    public string Mode => codex.Enabled ? "codex" : model.Enabled ? "openai" : "local";
-    public string? Model => codex.Enabled ? codex.Model : model.Enabled ? model.Model : null;
+    // An officer who connected their own ChatGPT account uses it ahead of the server's provider.
+    private int? officer;
+    private bool personal;
+    public string Mode => personal ? "chatgpt" : codex.Enabled ? "codex" : model.Enabled ? "openai" : "local";
+    public string? Model => personal ? null : codex.Enabled ? codex.Model : model.Enabled ? model.Model : null;
+
+    /// <summary>Selects the provider for this officer. Call before reading Mode, models or running anything.</summary>
+    public async Task UseOfficerAsync(int officerId, CancellationToken ct)
+    {
+        if (officer == officerId) return;
+        personal = chatgpt is not null && await chatgpt.IsConnectedAsync(officerId, ct);
+        officer = officerId;
+    }
+
+    /// <summary>The officer's ChatGPT credentials and model for a model call, or null when the server's provider is used.</summary>
+    private async Task<(ChatGptTarget? Target, string? Model)> PersonalAsync(string? chosen, CancellationToken ct)
+    {
+        if (!personal || chatgpt is null || officer is not int id) return (null, chosen);
+        var target = new ChatGptTarget(chatgpt, await chatgpt.SessionAsync(id, ct));
+        return (target, chosen ?? await chatgpt.DefaultModelAsync(id, ct));
+    }
     public int RetrievalLimit => Math.Clamp(config?.GetValue<int?>("AI:RetrievalTopK") ?? 3, 0, AgentTools.MaxHits);
     public bool KeepsPromptLog => config?.GetValue<bool?>("AI:PromptLog") ?? true;
 
@@ -29,6 +48,7 @@ public sealed partial class AgentHarness(AgentStore store, AgentTools tools, Ope
         Action<AgentStep>? onStep = null)
     {
         ValidateRequest(request);
+        await UseOfficerAsync(officerId, ct);
         var run = new AgentRun { OfficerId = officerId, Workflow = request.Workflow, RecordId = request.RecordId, SourceNotes = request.Workflow == "intake_draft" ? request.Notes : null, Mode = Mode };
         store.Runs.Add(run);
         await store.SaveChangesAsync(ct);
@@ -41,7 +61,8 @@ public sealed partial class AgentHarness(AgentStore store, AgentTools tools, Ope
             entered = await Slots.WaitAsync(TimeSpan.FromSeconds(2), timeout.Token);
             if (!entered) throw new AgentFailure("The assistant is busy. Try again in a moment.");
             var chosen = await ResolveModelAsync(request.Model, timeout.Token);
-            trace.Step("plan", "plan", Plan(request, run.Mode, chosen));
+            var (target, personalModel) = await PersonalAsync(chosen, timeout.Token);
+            trace.Step("plan", "plan", Plan(request, run.Mode, personalModel ?? chosen));
             trace.Log("system", $"instructions@{AgentDraft.Version}", run.Mode == "local"
                 ? "Local extraction: no model is called. Retrieval and validation still run." : AgentDraft.Instructions);
 
@@ -75,7 +96,7 @@ public sealed partial class AgentHarness(AgentStore store, AgentTools tools, Ope
                 var draft = run.Mode switch
                 {
                     "codex" => await codex.RunAsync(evidence, trace, timeout.Token, chosen),
-                    "openai" => await model.RunAsync(evidence, tools, officerId, isAdmin, trace, timeout.Token, chosen),
+                    "openai" or "chatgpt" => await model.RunAsync(evidence, tools, officerId, isAdmin, trace, timeout.Token, personalModel ?? chosen, target),
                     _ => LocalDraft(request, source, references, categories, trace)
                 };
                 trace.Begin();
@@ -130,7 +151,8 @@ public sealed partial class AgentHarness(AgentStore store, AgentTools tools, Ope
 
     private string Plan(AgentRequest request, string mode, string? chosen)
     {
-        var generator = mode switch { "codex" => $"draft with local Codex ({chosen ?? codex.Model ?? "default model"})", "openai" => $"draft with {chosen ?? model.Model} (may call read-only tools)", _ => "extract a draft locally without a model" };
+        var generator = mode switch { "codex" => $"draft with local Codex ({chosen ?? codex.Model ?? "default model"})",
+            "chatgpt" => $"draft with your ChatGPT account ({chosen}, may call read-only tools)", "openai" => $"draft with {chosen ?? model.Model} (may call read-only tools)", _ => "extract a draft locally without a model" };
         var source = request.Workflow == "incident_summary" ? "read the selected incident" : "read the intake notes";
         var retrieve = RetrievalLimit == 0 ? "skip retrieval" : $"retrieve up to {RetrievalLimit} related records";
         var repair = mode == "local" ? "validate" : "validate and repair once if needed";

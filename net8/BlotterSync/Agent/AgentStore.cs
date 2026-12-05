@@ -29,6 +29,7 @@ public sealed class AgentRun
 public sealed class AgentStore(DbContextOptions<AgentStore> options) : DbContext(options)
 {
     public DbSet<AgentRun> Runs => Set<AgentRun>();
+    public DbSet<ChatGptAccount> ChatGptAccounts => Set<ChatGptAccount>();
     // Additive upgrade for audit stores created before intake source snapshots and prompt logs.
     // Existing runs are retained; older runs correctly have no source snapshot or prompt log.
     private static readonly (string Name, string Type)[] AddedColumns =
@@ -55,6 +56,14 @@ public sealed class AgentStore(DbContextOptions<AgentStore> options) : DbContext
             }
             foreach (var (name, type) in AddedColumns.Where(c => !existing.Contains(c.Name)))
                 await Database.ExecuteSqlRawAsync($"ALTER TABLE \"Runs\" ADD COLUMN \"{name}\" {type};", ct);
+            // Stores created before officers could connect their own ChatGPT account.
+            await Database.ExecuteSqlRawAsync("""
+                CREATE TABLE IF NOT EXISTS "ChatGptAccounts" (
+                    "OfficerId" INTEGER NOT NULL CONSTRAINT "PK_ChatGptAccounts" PRIMARY KEY,
+                    "AccountId" TEXT NOT NULL, "Email" TEXT NULL, "Plan" TEXT NULL,
+                    "AccessToken" TEXT NOT NULL, "RefreshToken" TEXT NOT NULL,
+                    "ExpiresAt" TEXT NOT NULL, "ConnectedAt" TEXT NOT NULL, "RefreshedAt" TEXT NULL);
+                """, ct);
         }
         finally { if (openedHere) await Database.CloseConnectionAsync(); }
     }
@@ -62,5 +71,10 @@ public sealed class AgentStore(DbContextOptions<AgentStore> options) : DbContext
     protected override void OnModelCreating(ModelBuilder builder)
     {
         builder.Entity<AgentRun>().HasIndex(r => new { r.OfficerId, r.CreatedAt });
+        builder.Entity<ChatGptAccount>(account =>
+        {
+            account.HasKey(a => a.OfficerId);
+            account.Property(a => a.OfficerId).ValueGeneratedNever();
+        });
     }
 }
