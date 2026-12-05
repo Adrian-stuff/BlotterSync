@@ -30,7 +30,8 @@ internal static class AgentChat
         or empty, and answer as soon as you have enough. knownRecords are records found in earlier turns of this
         conversation, newest first, with their current status, and earlierLookups says how they were found. Use them
         for follow-ups instead of looking them up again; you may cite them.
-        You cannot file, change, resolve or delete anything. Say so if asked, and point to the workspace action.
+        If asked to file a new incident, direct the officer to Create incident report in Desk Chat.
+        Chat messages never execute actions or approve a proposal. Other record changes use the workspace.
         Refer to records by tracking number. citedRecordIds must list the recordId of every record your answer
         relies on, and only records you were given or read in this conversation turn.
         Cite at most 25 records. For longer lists, give the total count and list the newest.

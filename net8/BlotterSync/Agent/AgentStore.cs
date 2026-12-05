@@ -30,6 +30,9 @@ public sealed class AgentStore(DbContextOptions<AgentStore> options) : DbContext
 {
     public DbSet<AgentRun> Runs => Set<AgentRun>();
     public DbSet<ChatGptAccount> ChatGptAccounts => Set<ChatGptAccount>();
+    internal DbSet<ChatActionSettings> ChatActionSettings => Set<ChatActionSettings>();
+    internal DbSet<ChatIncidentAction> ChatIncidentActions => Set<ChatIncidentAction>();
+    internal DbSet<ChatActionEvent> ChatActionEvents => Set<ChatActionEvent>();
     // Additive upgrade for audit stores created before intake source snapshots and prompt logs.
     // Existing runs are retained; older runs correctly have no source snapshot or prompt log.
     private static readonly (string Name, string Type)[] AddedColumns =
@@ -64,6 +67,23 @@ public sealed class AgentStore(DbContextOptions<AgentStore> options) : DbContext
                     "AccessToken" TEXT NOT NULL, "RefreshToken" TEXT NOT NULL,
                     "ExpiresAt" TEXT NOT NULL, "ConnectedAt" TEXT NOT NULL, "RefreshedAt" TEXT NULL);
                 """, ct);
+            await Database.ExecuteSqlRawAsync("""
+                CREATE TABLE IF NOT EXISTS "ChatActionSettings" (
+                    "OfficerId" INTEGER NOT NULL PRIMARY KEY, "Mode" TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS "ChatIncidentActions" (
+                    "Id" TEXT NOT NULL PRIMARY KEY, "OfficerId" INTEGER NOT NULL,
+                    "ConversationId" TEXT NOT NULL, "RequestHash" TEXT NOT NULL,
+                    "Mode" TEXT NOT NULL, "Status" TEXT NOT NULL,
+                    "CategoryId" INTEGER NOT NULL, "Category" TEXT NOT NULL,
+                    "IncidentDate" TEXT NOT NULL, "Location" TEXT NOT NULL, "Narrative" TEXT NOT NULL,
+                    "RecordId" INTEGER NULL, "Error" TEXT NULL, "CreatedAt" TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS "IX_ChatIncidentActions_OfficerId_ConversationId_CreatedAt"
+                    ON "ChatIncidentActions" ("OfficerId", "ConversationId", "CreatedAt");
+                CREATE TABLE IF NOT EXISTS "ChatActionEvents" (
+                    "Id" TEXT NOT NULL PRIMARY KEY, "ActionId" TEXT NULL,
+                    "OfficerId" INTEGER NOT NULL, "Mode" TEXT NOT NULL,
+                    "Action" TEXT NOT NULL, "Outcome" TEXT NOT NULL, "At" TEXT NOT NULL);
+                """, ct);
         }
         finally { if (openedHere) await Database.CloseConnectionAsync(); }
     }
@@ -71,6 +91,11 @@ public sealed class AgentStore(DbContextOptions<AgentStore> options) : DbContext
     protected override void OnModelCreating(ModelBuilder builder)
     {
         builder.Entity<AgentRun>().HasIndex(r => new { r.OfficerId, r.CreatedAt });
+        builder.Entity<ChatActionSettings>().HasKey(s => s.OfficerId);
+        builder.Entity<ChatActionSettings>().Property(s => s.OfficerId).ValueGeneratedNever();
+        builder.Entity<ChatIncidentAction>().HasIndex(a => new { a.OfficerId, a.ConversationId, a.CreatedAt });
+        builder.Entity<ChatIncidentAction>().Ignore(a => a.TrackingNumber);
+        builder.Entity<ChatActionEvent>();
         builder.Entity<ChatGptAccount>(account =>
         {
             account.HasKey(a => a.OfficerId);

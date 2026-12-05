@@ -61,6 +61,27 @@ public sealed class BlotterRecordStorage(BlotterSyncContext db)
         }
     }
 
+    public async Task<string?> ValidateReferencesAsync(CreateBlotterRecordDTO dto, CancellationToken ct)
+    {
+        if (!await db.Categories.AnyAsync(c => c.CategoryId == dto.CategoryId, ct))
+            return "Unknown incident category.";
+        if (dto.ComplainantId is int complainant && !await db.Residents.AnyAsync(r => r.ResidentId == complainant, ct))
+            return "Complainant not found.";
+        if (dto.RespondentId is int respondent && !await db.Residents.AnyAsync(r => r.ResidentId == respondent, ct))
+            return "Respondent not found.";
+        return null;
+    }
+
+    public Task InsertPendingAsync(BlotterRecord record, int officerId, BlotterCoordinatesDTO? coordinates,
+        CancellationToken ct, string? trackingNumber = null)
+    {
+        record.DeskOfficerId = officerId;
+        record.TrackingNumber = trackingNumber ?? $"BS-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid().ToString()[..5].ToUpper()}";
+        record.ReportedDate = DateTime.UtcNow;
+        record.Status = "Pending";
+        return InsertAsync(record, coordinates, ct);
+    }
+
     public async Task InsertAsync(BlotterRecord record, BlotterCoordinatesDTO? coordinates, CancellationToken ct)
     {
         if (coordinates != null)
@@ -72,9 +93,9 @@ public sealed class BlotterRecordStorage(BlotterSyncContext db)
             };
         }
 
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         db.BlotterRecords.Add(record);
         await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
     }
 }

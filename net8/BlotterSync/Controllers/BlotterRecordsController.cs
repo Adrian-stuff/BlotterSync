@@ -153,7 +153,7 @@ namespace BlotterSync.Controllers
         [HttpPost]
         public async Task<ActionResult<BlotterRecordDTO>> CreateBlotterRecord([FromBody] CreateBlotterRecordDTO createDto, CancellationToken ct)
         {
-            var referenceError = await ValidateReferencesAsync(createDto);
+            var referenceError = await _storage.ValidateReferencesAsync(createDto, ct);
             if (referenceError != null)
             {
                 return BadRequest(referenceError);
@@ -161,12 +161,7 @@ namespace BlotterSync.Controllers
 
             var blotterRecord = _mapper.Map<BlotterRecord>(createDto);
 
-            blotterRecord.DeskOfficerId = GetCurrentOfficerId();
-            blotterRecord.TrackingNumber = $"BS-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid().ToString()[..5].ToUpper()}";
-            blotterRecord.ReportedDate = DateTime.UtcNow;
-            blotterRecord.Status = "Pending";
-
-            await _storage.InsertAsync(blotterRecord, createDto.Coordinates, ct);
+            await _storage.InsertPendingAsync(blotterRecord, GetCurrentOfficerId(), createDto.Coordinates, ct);
 
             var returnDto = _mapper.Map<BlotterRecordDTO>(blotterRecord);
 
@@ -282,26 +277,6 @@ namespace BlotterSync.Controllers
         }
 
         private int GetCurrentOfficerId() => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-
-        private async Task<string?> ValidateReferencesAsync(CreateBlotterRecordDTO dto)
-        {
-            if (!await _context.Categories.AnyAsync(c => c.CategoryId == dto.CategoryId))
-            {
-                return "Unknown incident category.";
-            }
-
-            if (dto.ComplainantId != null && !await _context.Residents.AnyAsync(r => r.ResidentId == dto.ComplainantId))
-            {
-                return "Complainant not found.";
-            }
-
-            if (dto.RespondentId != null && !await _context.Residents.AnyAsync(r => r.ResidentId == dto.RespondentId))
-            {
-                return "Respondent not found.";
-            }
-
-            return null;
-        }
 
         private static string CsvField(string? value)
         {

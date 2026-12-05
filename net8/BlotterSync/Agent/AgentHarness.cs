@@ -45,11 +45,11 @@ public sealed partial class AgentHarness(AgentStore store, AgentTools tools, Ope
     }
 
     public async Task<AgentView> RunAsync(AgentRequest request, int officerId, bool isAdmin, CancellationToken ct,
-        Action<AgentStep>? onStep = null)
+        Action<AgentStep>? onStep = null, bool chatActionDraft = false)
     {
         ValidateRequest(request);
         await UseOfficerAsync(officerId, ct);
-        var run = new AgentRun { OfficerId = officerId, Workflow = request.Workflow, RecordId = request.RecordId, SourceNotes = request.Workflow == "intake_draft" ? request.Notes : null, Mode = Mode };
+        var run = new AgentRun { OfficerId = officerId, Workflow = chatActionDraft ? "chat_intake_draft" : request.Workflow, RecordId = request.RecordId, SourceNotes = request.Workflow == "intake_draft" ? request.Notes : null, Mode = Mode };
         store.Runs.Add(run);
         await store.SaveChangesAsync(ct);
         var trace = new AgentTrace(onStep, KeepsPromptLog);
@@ -121,7 +121,7 @@ public sealed partial class AgentHarness(AgentStore store, AgentTools tools, Ope
             }
             trace.Step("validate", "validate_draft", "Checked required fields, category and source references. Ready for officer review.");
             run.ResultJson = JsonSerializer.Serialize(result, AgentJson.Options);
-            run.Status = "needs_review";
+            run.Status = chatActionDraft ? "drafted" : "needs_review";
         }
         catch (OperationCanceledException)
         {

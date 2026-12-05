@@ -203,6 +203,36 @@ public sealed class ChatGptAuthTests
         }
     }
 
+    [Theory]
+    [InlineData("manual", "pending")]
+    [InlineData("full", "filed")]
+    public async Task Desk_chat_incident_actions_keep_the_officers_personal_routing(string mode, string status)
+    {
+        await using var f = new Fixture();
+        await f.Data.Officers.Where(o => o.OfficerId == 1).ExecuteUpdateAsync(o => o.SetProperty(x => x.ActiveStatus, true));
+        await f.ConnectAsync(1);
+        const string source = "A visitor reported a missing bag at the synthetic library.";
+        const string modelNarrative = "A missing bag was reported at the synthetic library.";
+        var draft = JsonSerializer.Serialize(new AgentResult("Missing bag", modelNarrative, "Lost and Found",
+            "synthetic library", [], [], []), AgentJson.Options);
+        f.OpenAi.Responses = () => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(Sse(
+                new { type = "response.output_item.done", item = new { type = "message", content = new[] { new { type = "output_text", text = draft } } } },
+                new { type = "response.completed", response = new { status = "completed", output = Array.Empty<object>() } }),
+                Encoding.UTF8, "text/event-stream")
+        };
+        var actions = new ChatIncidentActions(f.Store, f.Data, new BlotterRecordStorage(f.Data),
+            f.Harness(), NullLogger<ChatIncidentActions>.Instance);
+        await actions.SetModeAsync(1, mode, default);
+        var result = await actions.ProposeAsync(new(Guid.NewGuid(), null, 1, DateTimeOffset.UtcNow,
+            "synthetic library", source, null, mode), 1, default);
+        Assert.Equal(status, result.Status);
+        Assert.Equal(mode == "full" ? source : modelNarrative, result.Narrative);
+        var call = Assert.Single(f.OpenAi.Calls, c => c.Url == $"{Backend}/responses");
+        Assert.Equal("acct-1", call.Request.Headers.GetValues("chatgpt-account-id").Single());
+    }
+
     [Fact] public async Task Pending_sign_in_polls_openai_at_most_once_per_interval()
     {
         await using var f = new Fixture();

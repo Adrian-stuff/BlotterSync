@@ -28,7 +28,7 @@ public sealed class AgentController(AgentHarness harness, AgentStore store, Chat
         chatgpt = await chatgpt.StatusAsync(OfficerId, ct),
         description = harness.Mode switch
         {
-            "chatgpt" => "Your ChatGPT account is connected. Drafts and chat use your own ChatGPT plan and require review.",
+            "chatgpt" => "Your ChatGPT account is connected. AI drafts and Desk Chat use your own ChatGPT plan.",
             "codex" => "Local Codex is configured. Drafts use the server user's ChatGPT sign-in and require review.",
             "openai" => "OpenAI is configured. Drafts require review.",
             _ => "Local assistance. Configure Codex or an OpenAI API key to enable AI summaries."
@@ -102,7 +102,7 @@ public sealed class AgentController(AgentHarness harness, AgentStore store, Chat
     [AuditOperation("Read", "AgentRun")]
     [HttpGet("runs")]
     public async Task<IActionResult> Runs(CancellationToken ct)
-        => Ok((await store.Runs.AsNoTracking().Where(r => r.OfficerId == OfficerId && r.Workflow != "chat")
+        => Ok((await store.Runs.AsNoTracking().Where(r => r.OfficerId == OfficerId && r.Workflow != "chat" && r.Workflow != "chat_intake_draft")
             .OrderByDescending(r => r.CreatedAt).Take(50).ToListAsync(ct)).Select(AgentHarness.View));
 
     /// <summary>Sends one chat message and returns the conversation. Starts a conversation when no id is given.</summary>

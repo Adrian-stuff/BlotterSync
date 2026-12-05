@@ -86,6 +86,56 @@ function heading(page, name, level = 1) {
   return page.getByRole("heading", { name, exact: true, level });
 }
 
+async function deskChatActions(page, mobile) {
+  if (mobile) await page.getByRole("button", { name: "Toggle navigation" }).click();
+  await page.getByRole("button", { name: "Ask the assistant", exact: true }).click();
+  const mode = page.getByRole("combobox", { name: "Action mode", exact: true });
+  const start = page.getByRole("button", { name: "Create incident report", exact: true });
+  await start.click();
+  assert.equal(await mode.inputValue(), "manual");
+  const prepare = page.getByRole("button", { name: "Prepare report", exact: true });
+  await visible(prepare, "The Desk Chat action form did not open.");
+  await noHorizontalOverflow(page, "Desk Chat incident form");
+
+  if (page.viewportSize().width !== viewports[0].width) return;
+  await prepare.click();
+  assert.equal(await page.locator("form.chat-action-card :invalid").count() >= 4, true,
+    "The incident form must request every required filing field.");
+  async function fill(notes) {
+    await page.getByLabel("Incident category", { exact: true }).selectOption({ label: "Lost and Found" });
+    await page.getByLabel("Incident date and time", { exact: true }).fill("2026-12-01T08:00");
+    await page.getByLabel("Exact location", { exact: true }).fill("Synthetic library");
+    await page.getByLabel("Reported account", { exact: true }).fill(notes);
+  }
+  const getCard = notes => page.getByRole("region", { name: "Incident report", exact: true }).filter({ hasText: notes });
+
+  const approvedNotes = "A synthetic visitor reported a missing umbrella.";
+  await fill(approvedNotes);
+  await prepare.click();
+  const approved = getCard(approvedNotes);
+  await visible(approved.getByText("Awaiting your review · Manual review"), "Manual review did not show the proposal.");
+  await approved.getByRole("button", { name: "Approve and file" }).click();
+  await visible(approved.getByText("Filed · Manual review"), "Approval did not file the synthetic incident.");
+
+  const rejectedNotes = "A synthetic visitor reported a missing pencil.";
+  await start.click();
+  await fill(rejectedNotes);
+  await prepare.click();
+  const rejected = getCard(rejectedNotes);
+  await rejected.getByRole("button", { name: "Reject report" }).click();
+  await visible(rejected.getByText("Rejected · Manual review"), "The report did not show the rejection.");
+
+  await mode.selectOption("full");
+  await start.click();
+  const fullNotes = "A synthetic visitor reported a missing notebook.";
+  await fill(fullNotes);
+  await page.getByRole("button", { name: "Submit report", exact: true }).click();
+  await visible(getCard(fullNotes).getByText("Filed · Full access"), "Full access did not file the reported account.");
+  await noHorizontalOverflow(page, "Desk Chat filed report");
+  await mode.selectOption("manual");
+  await page.waitForFunction(() => document.querySelector(".chat-mode select")?.value === "manual");
+}
+
 async function workspace(page, base, mobile) {
   await page.goto(base + "/workspace.html");
   await page.getByRole("button", { name: "Explore the demo workspace", exact: true }).click();
@@ -112,6 +162,7 @@ async function workspace(page, base, mobile) {
   await page.getByRole("button", { name: "Connections", exact: true }).click();
   await visible(heading(page, "SQLite local database", 3), "The demo Connections panel did not render.");
   await noHorizontalOverflow(page, "Connections");
+  await deskChatActions(page, mobile);
   await page.goto(base + "/workspace.html");
   await visible(heading(page, "Incident overview"), "The restored workspace did not render.");
   assert.equal(new URL(page.url()).pathname, "/dashboard.html", "The old workspace address did not move to the shared workspace.");
