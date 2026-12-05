@@ -9,14 +9,19 @@ using Microsoft.EntityFrameworkCore;
 namespace BlotterSync.Controllers;
 
 [ApiController, Authorize(Policy = "BlotterStaff"), Route("api/agent")]
-public sealed class AgentController(AgentHarness harness, AgentStore store, OpenAiAgent model) : ControllerBase
+public sealed class AgentController(AgentHarness harness, AgentStore store) : ControllerBase
 {
     private int OfficerId => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
     [HttpGet("status")]
-    public IActionResult Status() => Ok(new { mode = model.Enabled ? "openai" : "local", model = model.Enabled ? model.Model : null,
-        description = model.Enabled ? "AI connected. Drafts require your review." : "Local assistance. Connect a server API key to enable AI summaries.",
-        maxTurns = 4, timeoutSeconds = 60 });
+    public IActionResult Status() => Ok(new { mode = harness.Mode, model = harness.Model,
+        description = harness.Mode switch
+        {
+            "codex" => "Local Codex is configured. Drafts use the server user's ChatGPT sign-in and require review.",
+            "openai" => "OpenAI is configured. Drafts require review.",
+            _ => "Local assistance. Configure Codex or an OpenAI API key to enable AI summaries."
+        },
+        maxTurns = harness.Mode == "openai" ? 4 : harness.Mode == "codex" ? 1 : 0, timeoutSeconds = 60 });
 
     [AuditOperation("Create", "AgentRun", ResultId = "Id")]
     [HttpPost("runs"), EnableRateLimiting("agent")]

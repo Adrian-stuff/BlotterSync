@@ -1,0 +1,140 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Text;
+
+namespace BlotterSync.Agent;
+
+public sealed class CodexAgent(IConfiguration config)
+{
+    public bool Enabled => string.Equals(config["AI:Provider"], "codex", StringComparison.OrdinalIgnoreCase);
+    public string? Model => config["AI:CodexModel"];
+
+    public async Task<AgentResult> RunAsync(AgentRequest request, IncidentSource? source, string[] categories,
+        List<AgentStep> steps, CancellationToken ct)
+    {
+        var directory = Directory.CreateTempSubdirectory("blottersync-codex-");
+        try
+        {
+            var login = await InvokeAsync(directory.FullName, ["login", "status"], null, ct);
+            if (login.ExitCode != 0 || !login.Output.Split('\n').Any(line =>
+                    line.Trim().Equals("Logged in using ChatGPT", StringComparison.OrdinalIgnoreCase)))
+                throw new AgentFailure("Codex needs a ChatGPT sign-in. Run codex login as the account running BlotterSync, then retry.");
+
+            var schema = Path.Combine(directory.FullName, "draft.schema.json");
+            await File.WriteAllTextAsync(schema, AgentDraft.Schema.GetRawText(), ct);
+            var args = new List<string>
+            {
+                "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
+                "--sandbox", "read-only", "--color", "never", "--output-schema", schema,
+                "-c", "approval_policy=never", "-c", "model_provider=openai", "-c", "project_doc_max_bytes=0",
+                "-c", "model_reasoning_effort=low", "-c", "web_search=disabled", "-c", "history.persistence=none",
+                "-c", "hide_agent_reasoning=true",
+                "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "plugins",
+                "--disable", "apps", "--disable", "view_image", "--disable", "image_generation",
+                "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "goals",
+                "--enable", "skip_host_skill_discovery"
+            };
+            if (!string.IsNullOrWhiteSpace(Model)) args.AddRange(["--model", Model]);
+            args.Add("-");
+
+            var prompt = $"""
+                {AgentDraft.Instructions}
+                All evidence is included below. Produce the draft directly from it. Do not use tools.
+
+                Evidence as JSON:
+                {AgentDraft.SerializeEvidence(request, source, categories)}
+                """;
+            var reply = await InvokeAsync(directory.FullName, args, prompt, ct);
+            if (reply.ExitCode != 0)
+                throw new AgentFailure("Codex could not finish the draft. Check your ChatGPT sign-in, Codex usage limits and connection, then retry.");
+
+            return AgentDraft.ParseDraft(reply.Output.Trim(), Model ?? "Codex", steps);
+        }
+        catch (Win32Exception)
+        {
+            throw new AgentFailure("The Codex CLI could not start. Put the Codex executable on PATH or set AI:CodexExecutable to its full path.");
+        }
+        catch (IOException)
+        {
+            ct.ThrowIfCancellationRequested();
+            throw new AgentFailure("BlotterSync could not exchange data with the local Codex CLI.");
+        }
+        finally
+        {
+            try { directory.Delete(recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private async Task<(int ExitCode, string Output)> InvokeAsync(string directory, IReadOnlyList<string> args,
+        string? prompt, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var start = new ProcessStartInfo
+        {
+            FileName = config["AI:CodexExecutable"] ?? (OperatingSystem.IsWindows() ? "codex.exe" : "codex"),
+            WorkingDirectory = directory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+        start.ArgumentList.Add("-c");
+        start.ArgumentList.Add("forced_login_method=chatgpt");
+        var store = config["AI:CodexCredentialStore"];
+        if (store is "file" or "keyring" or "auto")
+        {
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add($"cli_auth_credentials_store={store}");
+        }
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+
+        // Let Codex load the signed-in OS user's credentials without inheriting API auth or routing overrides.
+        foreach (var name in new[] { "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL",
+                     "OPENAI_IDENTITY_TOKEN_FILE", "OPENAI_WORKLOAD_IDENTITY_CONFIG_FILE", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE" })
+            start.Environment.Remove(name);
+
+        using var process = Process.Start(start) ?? throw new AgentFailure("The Codex CLI could not start.");
+        using var stop = ct.Register(() =>
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+            catch (Win32Exception) { }
+        });
+        var output = ReadBoundedAsync(process.StandardOutput, ct);
+        // Login status is printed to stderr by Codex. Never surface stderr from a draft run.
+        Task<string>? loginStatus = prompt is null ? ReadBoundedAsync(process.StandardError, ct) : null;
+        var diagnostics = (Task?)loginStatus ?? process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
+        await Task.WhenAll(output, diagnostics, SendPromptAsync(process.StandardInput, prompt, ct), process.WaitForExitAsync(ct));
+        return (process.ExitCode, loginStatus is null ? output.Result : $"{output.Result}\n{loginStatus.Result}");
+    }
+
+    private static async Task SendPromptAsync(StreamWriter input, string? prompt, CancellationToken ct)
+    {
+        await using (input)
+        {
+            if (prompt is not null) await input.WriteAsync(prompt.AsMemory(), ct);
+        }
+    }
+
+    private static async Task<string> ReadBoundedAsync(StreamReader stream, CancellationToken ct)
+    {
+        const int limit = 20000;
+        var buffer = new char[4096];
+        var output = new StringBuilder();
+        var tooLarge = false;
+        int count;
+        while ((count = await stream.ReadAsync(buffer.AsMemory(), ct)) > 0)
+        {
+            tooLarge |= output.Length + count > limit;
+            if (!tooLarge) output.Append(buffer, 0, count);
+        }
+        if (tooLarge) throw new AgentFailure("The Codex response exceeded the size limit.");
+        return output.ToString();
+    }
+}

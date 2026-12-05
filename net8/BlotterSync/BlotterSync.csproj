@@ -25,4 +25,33 @@
     <PackageReference Include="Swashbuckle.AspNetCore" Version="6.6.2" />
   </ItemGroup>
 
+  <PropertyGroup>
+    <FrontendDirectory>$(MSBuildProjectDirectory)/Frontend</FrontendDirectory>
+    <FrontendOutput>wwwroot/react</FrontendOutput>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Remove="$(FrontendOutput)/**/*" />
+    <FrontendInput Include="Frontend/*.js;Frontend/*.jsx;Frontend/*.css;wwwroot/workspace.css;wwwroot/public-analytics.js" />
+  </ItemGroup>
+
+  <Target Name="RestoreFrontend"
+          Inputs="$(FrontendDirectory)/package.json;$(FrontendDirectory)/package-lock.json"
+          Outputs="$(FrontendDirectory)/node_modules/.package-lock.json">
+    <Exec WorkingDirectory="$(FrontendDirectory)" Command="npm ci --no-audit --no-fund" />
+  </Target>
+
+  <Target Name="BuildFrontend" DependsOnTargets="RestoreFrontend"
+          Inputs="@(FrontendInput);$(FrontendDirectory)/node_modules/.package-lock.json"
+          Outputs="$(FrontendOutput)/main.js;$(FrontendOutput)/main.css">
+    <Exec WorkingDirectory="$(FrontendDirectory)" Command="npm run build" />
+  </Target>
+
+  <Target Name="IncludeFrontendAssets" BeforeTargets="AssignTargetPaths"
+          DependsOnTargets="BuildFrontend" Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <Content Include="$(FrontendOutput)/**/*" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+
 </Project>

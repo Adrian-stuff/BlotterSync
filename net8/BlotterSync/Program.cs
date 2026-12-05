@@ -164,6 +164,7 @@ Directory.CreateDirectory(Path.GetDirectoryName(agentPath)!);
 builder.Services.AddDbContext<AgentStore>(options => options.UseSqlite(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = agentPath }.ConnectionString));
 builder.Services.AddScoped<AgentTools>();
 builder.Services.AddScoped<AgentHarness>();
+builder.Services.AddScoped<CodexAgent>();
 builder.Services.AddHttpClient<OpenAiAgent>(client => client.Timeout = TimeSpan.FromSeconds(55));
 builder.Services.AddRateLimiter(options => {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
