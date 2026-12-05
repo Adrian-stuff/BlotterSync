@@ -14,6 +14,7 @@ const navigation = [
   ['/resident', 'Residents'], ['/staff', 'Staff workspace'],
 ];
 const pagesDemo = import.meta.env.VITE_PAGES_DEMO === 'true';
+const hostedFixtureDemo = import.meta.env.VITE_HOSTED_FIXTURE_DEMO === 'true';
 const getRoute = () => location.hash.slice(1) || '/';
 const inArea = (route, prefix) => route === prefix || route.startsWith(prefix + '/');
 
@@ -51,6 +52,7 @@ function App() {
   else if (navigation.slice(0, 3).some(([path]) => route === path)) content = <PublicPage route={route} />;
   else if (pagesDemo && inArea(route, '/staff')) content = <PagesCases />;
   else if (pagesDemo && inArea(route, '/resident')) content = <Page label="Demo" title="Resident services" back="/"><p className="notice">Sign-in and incident submissions require the BlotterSync API.</p></Page>;
+  else if (hostedFixtureDemo && route === '/resident/register') content = <Page label="Test environment" title="Resident registration unavailable" back="/resident"><p className="notice">Use a supplied synthetic resident account for this demo.</p></Page>;
   else if (route === '/resident/register' && session?.kind !== 'resident') content = <Register />;
   else if (inArea(route, '/resident')) content = session?.kind === 'resident' ?
     <Resident key={route} route={route} session={session} /> : <Login key="resident" kind="resident" onLogin={onLogin} />;
@@ -75,6 +77,7 @@ function App() {
       </div>
     </header>
     {pagesDemo && <div className="wrap"><p className="notice">Static demo with synthetic data. Live barangay services are unavailable here.</p></div>}
+    {hostedFixtureDemo && <div className="wrap"><p className="notice">Test environment. Use fictional details only. Test submissions can reset when the service restarts.</p></div>}
     <main id="main" tabIndex={-1} ref={main}>{content}</main>
     <footer className="site-footer"><div className="wrap"><strong>BlotterSync</strong><span>Barangay Malanday</span></div></footer>
   </div>;

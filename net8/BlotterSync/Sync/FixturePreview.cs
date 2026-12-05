@@ -1,4 +1,5 @@
 using BlotterSync.Models;
+using BlotterSync.ResidentIntake;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -51,5 +52,30 @@ internal static class FixturePreview
         viewer.PasswordHash = scope.ServiceProvider.GetRequiredService<IPasswordHasher<Officer>>()
             .HashPassword(viewer, password);
         await db.SaveChangesAsync();
+
+        var residentPassword = app.Configuration["FixturePreview:ResidentPassword"];
+        if (string.IsNullOrWhiteSpace(residentPassword)) return;
+        if (residentPassword.Length < 16 || residentPassword == password)
+            throw new InvalidOperationException("Set FixturePreview__ResidentPassword to a distinct password of at least 16 characters.");
+
+        var intake = scope.ServiceProvider.GetRequiredService<ResidentIntakeDbContext>();
+        const string residentUsername = "FIXTURE.RESIDENT";
+        var resident = await intake.ResidentProfiles.SingleOrDefaultAsync(p => p.Username == residentUsername);
+        if (resident is null)
+        {
+            resident = new ResidentProfile
+            {
+                Username = residentUsername,
+                FirstName = "Synthetic",
+                LastName = "Resident",
+                Address = "Fictional test address",
+                VerifiedAtUtc = DateTime.UtcNow
+            };
+            intake.ResidentProfiles.Add(resident);
+        }
+
+        resident.PasswordHash = scope.ServiceProvider.GetRequiredService<IPasswordHasher<ResidentProfile>>()
+            .HashPassword(resident, residentPassword);
+        await intake.SaveChangesAsync();
     }
 }

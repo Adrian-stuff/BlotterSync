@@ -47,6 +47,7 @@ jobs:
         working-directory: portal
         env:
           VITE_PAGES_DEMO: ${{ vars.BLOTTERSYNC_API_ORIGIN == '' }}
+          VITE_HOSTED_FIXTURE_DEMO: ${{ vars.BLOTTERSYNC_API_ORIGIN != '' }}
           VITE_API_ORIGIN: ${{ vars.BLOTTERSYNC_API_ORIGIN }}
           BLOTTERSYNC_PORTAL_BASE: ${{ steps.pages.outputs.base_path }}/
         run: |

@@ -361,11 +361,16 @@ if (fixturePreview)
             : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
     }).AllowAnonymous();
 
+    var syntheticIntakeEnabled = !string.IsNullOrWhiteSpace(app.Configuration["FixturePreview:ResidentPassword"]);
     app.Use(async (context, next) =>
     {
         var method = context.Request.Method;
+        var path = context.Request.Path;
+        var allowedPost = path.Equals("/api/Auth/Login", StringComparison.OrdinalIgnoreCase)
+            || (syntheticIntakeEnabled && (path.Equals("/api/resident/login", StringComparison.OrdinalIgnoreCase)
+                || path.Equals("/api/resident/incident-reports", StringComparison.OrdinalIgnoreCase)));
         if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method)
-            || (HttpMethods.IsPost(method) && string.Equals(context.Request.Path.Value, "/api/Auth/Login", StringComparison.OrdinalIgnoreCase)))
+            || (HttpMethods.IsPost(method) && allowedPost))
         {
             await next(context);
             return;
