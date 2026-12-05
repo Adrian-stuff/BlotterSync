@@ -103,7 +103,10 @@ public sealed class ChatIncidentActions(AgentStore store, BlotterSyncContext blo
             .OrderBy(a => a.CreatedAt).ToListAsync(ct)).Select(a => a.View()).ToArray();
     }
 
-    public async Task<ChatIncidentActionView> ProposeAsync(ChatIncidentRequest request, int officerId, CancellationToken ct)
+    public Task<ChatIncidentActionView> ProposeAsync(ChatIncidentRequest request, int officerId, CancellationToken ct)
+        => ProposeAsync(request, officerId, ct, reuseDraftSlot: false);
+
+    internal async Task<ChatIncidentActionView> ProposeAsync(ChatIncidentRequest request, int officerId, CancellationToken ct, bool reuseDraftSlot)
     {
         var initialMode = request.Mode == Full && await ModeAsync(officerId, ct) == Full ? Full : Manual;
         var mode = initialMode;
@@ -131,7 +134,7 @@ public sealed class ChatIncidentActions(AgentStore store, BlotterSyncContext blo
             if (validation is not null) throw new AgentFailure(validation);
 
             var draft = await harness.RunAsync(new() { Workflow = "intake_draft", Notes = request.Notes, Model = request.Model },
-                officerId, role == "Admin", ct, chatActionDraft: true);
+                officerId, role == "Admin", ct, chatActionDraft: true, reuseSlot: reuseDraftSlot);
             ct.ThrowIfCancellationRequested();
             if (draft.Result is null) throw new AgentFailure(draft.Error ?? "The incident draft could not be prepared.");
 
@@ -177,7 +180,21 @@ public sealed class ChatIncidentActions(AgentStore store, BlotterSyncContext blo
         }
         catch (Exception ex)
         {
+            DetachUncommittedActionChanges();
             LogFailure(officerId, mode, request.RequestId, ex);
+            throw;
+        }
+    }
+
+    internal async Task<ChatIncidentActionView?> ResumeAsync(Guid id, string conversationId, int officerId, CancellationToken ct)
+    {
+        if (!await store.ChatIncidentActions.AnyAsync(a => a.Id == id && a.ConversationId == conversationId && a.OfficerId == officerId, ct))
+            return null;
+        try { return await ExecuteAsync(id, officerId, ct); }
+        catch (Exception ex)
+        {
+            DetachUncommittedActionChanges();
+            LogFailure(officerId, await ModeAsync(officerId, CancellationToken.None), id, ex);
             throw;
         }
     }
@@ -303,6 +320,13 @@ public sealed class ChatIncidentActions(AgentStore store, BlotterSyncContext blo
     {
         if (action.OfficerId != officerId) throw new AgentNotFound();
         if (action.RequestHash != hash) throw new ChatActionConflict("This request ID is already associated with a different report.");
+    }
+
+    private void DetachUncommittedActionChanges()
+    {
+        // This store is shared with the chat harness, which still needs to save the conversation on failure.
+        foreach (var entry in store.ChangeTracker.Entries().Where(e => e.Entity is ChatIncidentAction or ChatActionEvent))
+            entry.State = EntityState.Detached;
     }
 
     private void AddEvent(int officerId, string mode, string outcome, Guid? id = null, string action = "create_incident_report")

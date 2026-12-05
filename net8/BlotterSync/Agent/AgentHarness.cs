@@ -45,7 +45,7 @@ public sealed partial class AgentHarness(AgentStore store, AgentTools tools, Ope
     }
 
     public async Task<AgentView> RunAsync(AgentRequest request, int officerId, bool isAdmin, CancellationToken ct,
-        Action<AgentStep>? onStep = null, bool chatActionDraft = false)
+        Action<AgentStep>? onStep = null, bool chatActionDraft = false, bool reuseSlot = false)
     {
         ValidateRequest(request);
         await UseOfficerAsync(officerId, ct);
@@ -58,8 +58,11 @@ public sealed partial class AgentHarness(AgentStore store, AgentTools tools, Ope
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
         try
         {
-            entered = await Slots.WaitAsync(TimeSpan.FromSeconds(2), timeout.Token);
-            if (!entered) throw new AgentFailure("The assistant is busy. Try again in a moment.");
+            if (!reuseSlot)
+            {
+                entered = await Slots.WaitAsync(TimeSpan.FromSeconds(2), timeout.Token);
+                if (!entered) throw new AgentFailure("The assistant is busy. Try again in a moment.");
+            }
             var chosen = await ResolveModelAsync(request.Model, timeout.Token);
             var (target, personalModel) = await PersonalAsync(chosen, timeout.Token);
             trace.Step("plan", "plan", Plan(request, run.Mode, personalModel ?? chosen));

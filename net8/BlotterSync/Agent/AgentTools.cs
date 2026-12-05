@@ -47,6 +47,9 @@ public sealed partial class AgentTools(BlotterSyncContext db)
         return rows.OrderBy(r => order[r.RecordId]).ToArray();
     }
 
+    internal Task<int?> CategoryIdAsync(string name, CancellationToken ct)
+        => db.Categories.Where(c => c.Name == name).OrderBy(c => c.CategoryId).Select(c => (int?)c.CategoryId).FirstOrDefaultAsync(ct);
+
     public async Task<string[]> CategoriesAsync(CancellationToken ct)
         => await db.Categories.AsNoTracking().OrderBy(c => c.Name).Select(c => c.Name).Take(100).ToArrayAsync(ct);
 

@@ -12,8 +12,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BlotterSync.Controllers;
 
-[ApiController, Authorize(Policy = "BlotterStaff"), Route("api/agent")]
-public sealed class AgentController(AgentHarness harness, AgentStore store, ChatGptAuth chatgpt) : ControllerBase
+[ApiController, Authorize(Policy = "BlotterStaff"), Authorize(Policy = "StaffAccount"), Route("api/agent")]
+public sealed class AgentController(AgentHarness harness, AgentStore store, ChatGptAuth chatgpt, ChatIncidentActions incidentActions) : ControllerBase
 {
     private const int ExportLimit = 500;
     private int OfficerId => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
@@ -110,7 +110,7 @@ public sealed class AgentController(AgentHarness harness, AgentStore store, Chat
     [HttpPost("chat"), EnableRateLimiting("agent")]
     public async Task<IActionResult> Chat(AgentChatRequest request, CancellationToken ct)
     {
-        try { return Ok(await harness.ChatAsync(request, OfficerId, IsAdmin, ct)); }
+        try { return Ok(await harness.ChatAsync(request, OfficerId, IsAdmin, ct, incidentActions: incidentActions)); }
         catch (AgentNotFound) { return NotFound(); }
         catch (AgentFailure ex) { return BadRequest(new { error = ex.Message }); }
     }
@@ -128,7 +128,7 @@ public sealed class AgentController(AgentHarness harness, AgentStore store, Chat
         if (request.ConversationId is null && request.RecordId is int recordId
             && await HttpContext.RequestServices.GetRequiredService<AgentTools>().ReadIncidentAsync(recordId, OfficerId, IsAdmin, ct) is null)
             return BadRequest(new { error = "The selected incident is not available to you." });
-        return await StreamAsync(onStep => harness.ChatAsync(request, OfficerId, IsAdmin, HttpContext.RequestAborted, onStep), "chat");
+        return await StreamAsync(onStep => harness.ChatAsync(request, OfficerId, IsAdmin, HttpContext.RequestAborted, onStep, incidentActions), "chat");
     }
 
     [AuditOperation("Read", "AgentChat")]

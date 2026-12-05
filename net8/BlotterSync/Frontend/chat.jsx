@@ -132,6 +132,7 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
   const [rail, setRail] = useState(false);
   const [process, setProcess] = useState(false);
   const request = useRef(null);
+  const messageRetry = useRef(null);
   const thread = useRef(null);
   const input = useRef(null);
   const sending = pending !== null;
@@ -206,6 +207,7 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
     if (busy || id === chat?.id) return;
     setError("");
     setShowAction(false);
+    messageRetry.current = null;
     setAllTurns(false);
     setRail(false);
     if (!id) { remember(null); setText(""); input.current?.focus(); return; }
@@ -223,6 +225,10 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
   async function send(message = text) {
     const content = message.trim();
     if (!content || busy || actionLock.current || showAction) return;
+    const conversationId = chat?.id ?? null;
+    const retry = messageRetry.current;
+    const messageId = retry?.content === content && retry.conversationId === conversationId ? retry.messageId : crypto.randomUUID();
+    messageRetry.current = { content, messageId, conversationId };
     const controller = new AbortController();
     request.current = controller;
     setPending(content);
@@ -234,7 +240,7 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
       let result = null;
       await streamChat({
         signal: controller.signal,
-        data: { conversationId: chat?.id ?? null, recordId: chat ? null : context?.recordId ?? null, message: content, model: model || null },
+        data: { conversationId, messageId, recordId: chat ? null : context?.recordId ?? null, message: content, model: model || null },
         onEvent: event => {
           if (event.type === "step") setLiveSteps(previous => [...previous, event.step]);
           if (event.type === "chat") result = event.chat;
@@ -242,7 +248,15 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
       });
       if (!result) throw new Error("The assistant stopped before answering. Try again.");
       remember(result);
-      if (result.error) setText(content);
+      if (result.actions) {
+        setActions(result.actions);
+        for (const action of result.actions)
+          if (action.recordId && !records.some(record => record.recordId === action.recordId)) onFiled(action.recordId);
+      }
+      if (result.error) {
+        messageRetry.current = { content, messageId, conversationId: result.id };
+        setText(content);
+      } else messageRetry.current = null;
       clearContext();
       loadChats().catch(() => {});
     } catch (failure) {
@@ -394,7 +408,8 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
           <p>{usesAi(agent.mode)
             ? "The assistant searches and reads records within your access, then answers with the records it relied on."
             : "Local mode searches your records and lists matches. Connect your ChatGPT account in Connections for written answers."}</p>
-          <div className="chat-suggestions">{suggestions(contextRecord).map(item =>
+          <div className="chat-suggestions">{(usesAi(agent.mode) ? [...suggestions(contextRecord), "Create an incident report"]
+            : suggestions(contextRecord)).map(item =>
             <button key={item} type="button" className="workflow-option" onClick={() => send(item)}><Icon name="spark" /><span>{item}</span></button>)}</div>
         </div> : <ol className="chat-messages">
           {messages.map((message, i) => <Message key={i} message={message} records={records} openRecord={openRecord}
@@ -424,7 +439,7 @@ export function ChatPage({ call, streamChat, exportRun, records, categories, con
         <label className="sr-only" htmlFor="chat-input">Message</label>
         <div className="composer-box">
         <textarea id="chat-input" ref={input} rows={1} maxLength={2000} value={text} disabled={busy}
-          placeholder={contextRecord ? "Ask about " + contextRecord.trackingNumber + "…" : chat ? "Ask a follow-up…" : "Ask about your incident records…"}
+          placeholder={contextRecord ? "Ask about " + contextRecord.trackingNumber + "…" : chat ? "Ask a follow-up…" : usesAi(agent.mode) ? "Ask about your records or request a new incident report…" : "Ask about your incident records…"}
           onChange={e => setText(e.target.value)}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
         {sending ? <Button onClick={() => request.current?.abort()}>Stop</Button>

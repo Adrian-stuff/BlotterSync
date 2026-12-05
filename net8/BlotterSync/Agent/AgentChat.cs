@@ -30,8 +30,8 @@ internal static class AgentChat
         or empty, and answer as soon as you have enough. knownRecords are records found in earlier turns of this
         conversation, newest first, with their current status, and earlierLookups says how they were found. Use them
         for follow-ups instead of looking them up again; you may cite them.
-        If asked to file a new incident, direct the officer to Create incident report in Desk Chat.
-        Chat messages never execute actions or approve a proposal. Other record changes use the workspace.
+        When the incident creation tool is unavailable, point requests for filing to Create incident report in Desk Chat.
+        Other record changes use the workspace.
         Refer to records by tracking number. citedRecordIds must list the recordId of every record your answer
         relies on, and only records you were given or read in this conversation turn.
         Cite at most 25 records. For longer lists, give the total count and list the newest.
@@ -58,7 +58,7 @@ internal static class AgentChat
             }),
             ContextRecord = context,
             Categories = categories,
-            Today = DateTime.UtcNow.ToString("yyyy-MM-dd"),
+            Today = ChatIncidentTool.ManilaToday.ToString("yyyy-MM-dd"),
             KnownRecords = recall.Records,
             EarlierLookups = recall.Lookups,
             Repair = repair
@@ -126,36 +126,80 @@ internal static class AgentChat
 public sealed partial class AgentHarness
 {
     public async Task<AgentChatView> ChatAsync(AgentChatRequest request, int officerId, bool isAdmin, CancellationToken ct,
-        Action<AgentStep>? onStep = null)
+        Action<AgentStep>? onStep = null, ChatIncidentActions? incidentActions = null)
     {
         var question = request.Message.Trim();
         if (question.Length == 0) throw new AgentFailure("Enter a message.");
         await UseOfficerAsync(officerId, ct);
+        if (request.MessageId == Guid.Empty) throw new AgentFailure("Enter a valid message ID.");
+        var messageId = request.MessageId ?? Guid.NewGuid();
+        var startingId = ChatIncidentTool.StableId($"chat:{officerId}", messageId).ToString("N");
         AgentRun run;
-        if (request.ConversationId is { } id)
+        List<ChatMessage> messages;
+        List<ChatMessage> history;
+        ChatMessage current;
+        int turn;
+        await using (var transaction = await store.Database.BeginTransactionAsync(ct))
         {
-            run = await store.Runs.SingleOrDefaultAsync(r => r.Id == id && r.OfficerId == officerId && r.Workflow == "chat", ct)
-                ?? throw new AgentNotFound();
+            var id = request.ConversationId ?? startingId;
+            var saved = await store.Runs.SingleOrDefaultAsync(r => r.Id == id && r.OfficerId == officerId && r.Workflow == "chat", ct);
+            if (saved is null)
+            {
+                if (request.ConversationId is not null) throw new AgentNotFound();
+                if (request.RecordId is int recordId && await tools.ReadIncidentAsync(recordId, officerId, isAdmin, ct) is null)
+                    throw new AgentFailure("The selected incident is not available to you.");
+                saved = new AgentRun { Id = id, OfficerId = officerId, Workflow = "chat", RecordId = request.RecordId, Mode = Mode, Status = "open" };
+                store.Runs.Add(saved);
+            }
+            run = saved;
+            if (run.Status == "running") throw new AgentFailure("A message is already being processed in this conversation.");
+            messages = Read<ChatMessage>(run.MessagesJson);
+            var replay = messages.FindIndex(m => m.Role == "user" && m.MessageId == messageId);
+            if (replay >= 0)
+            {
+                current = messages[replay];
+                if (current.Content != question) throw new AgentFailure("This message ID is already in use.");
+                if (replay + 1 < messages.Count)
+                    return await WithActionsAsync(run, incidentActions, ct);
+                history = messages.Take(replay).ToList();
+            }
+            else
+            {
+                if (messages.Count >= AgentChat.MaxMessages) throw new AgentFailure("This conversation is full. Start a new chat.");
+                history = messages.ToList();
+                var previous = history.LastOrDefault();
+                Guid? intakeId = null;
+                string? intakeMode = null;
+                if (incidentActions is not null && Mode != "local" && !ChatIncidentTool.Cancellation().IsMatch(question))
+                {
+                    if (previous is { Role: "assistant", IntakeId: not null })
+                    {
+                        intakeId = previous.IntakeId;
+                        intakeMode = previous.IntakeMode;
+                    }
+                    else if (ChatIncidentTool.IsRequested(question))
+                    {
+                        intakeId = ChatIncidentTool.StableId($"incident:{officerId}:{id}", messageId);
+                        intakeMode = await incidentActions.ModeAsync(officerId, ct);
+                    }
+                }
+                current = new("user", question, DateTime.UtcNow, MessageId: messageId, IntakeId: intakeId, IntakeMode: intakeMode);
+                messages.Add(current);
+            }
+            turn = history.Count(m => m.Role == "user") + 1;
+            run.Mode = Mode;
+            run.Status = "running";
+            run.Error = null;
+            run.MessagesJson = JsonSerializer.Serialize(messages, AgentJson.Options);
+            await store.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
         }
-        else
-        {
-            if (request.RecordId is int recordId && await tools.ReadIncidentAsync(recordId, officerId, isAdmin, ct) is null)
-                throw new AgentFailure("The selected incident is not available to you.");
-            run = new AgentRun { OfficerId = officerId, Workflow = "chat", RecordId = request.RecordId, Mode = Mode, Status = "open" };
-            store.Runs.Add(run);
-        }
-        var messages = Read<ChatMessage>(run.MessagesJson);
-        if (messages.Count >= AgentChat.MaxMessages) throw new AgentFailure("This conversation is full. Start a new chat.");
-        var history = messages.ToList();
         var steps = Read<AgentStep>(run.StepsJson);
         var log = Read<TranscriptEntry>(run.TranscriptJson);
-        var turn = messages.Count(m => m.Role == "user") + 1;
-        messages.Add(new("user", question, DateTime.UtcNow));
-        run.Mode = Mode;
-        run.Status = "running";
-        run.Error = null;
-        run.MessagesJson = JsonSerializer.Serialize(messages, AgentJson.Options);
-        await store.SaveChangesAsync(ct);
+        var intakeHistory = history.Where(m => m.Role == "user" && m.IntakeId == current.IntakeId).ToArray();
+        var incident = incidentActions is not null && current.IntakeId is Guid intake
+            ? new ChatIncidentTool(incidentActions, tools, run, intakeHistory, current, intake, current.IntakeMode ?? ChatIncidentActions.Manual, request.Model)
+            : null;
 
         var trace = new AgentTrace(onStep, KeepsPromptLog) { Turn = turn };
         var entered = false;
@@ -177,14 +221,16 @@ public sealed partial class AgentHarness
             };
             trace.Step("plan", "plan", Mode == "local"
                 ? $"Turn {turn}: {(run.RecordId is null ? "" : "re-read the conversation's incident → ")}search narratives → look up the register by status and category → list matches without a model → check every citation → reply."
-                : $"Turn {turn}: {who} decides which records to look up, one read-only step at a time (up to {AgentChatLoop.MaxToolCalls}), then answers. Every citation is checked before the reply.");
+                : incident is not null
+                    ? $"Turn {turn}: {who} checks the incident details and invokes the incident creation tool."
+                    : $"Turn {turn}: {who} decides which records to look up (up to {AgentChatLoop.MaxToolCalls}), then answers. Every citation is checked before the reply.");
             trace.Log("user", "question", question);
             if (turn == 1) trace.Log("system", $"instructions@{AgentDraft.Version}", Mode switch
                 { "local" => "Local mode: no model is called.", "codex" => AgentChatLoop.Instructions, _ => AgentChat.Instructions });
 
             IncidentSource? context = null;
             trace.Begin();
-            if (run.RecordId is int recordId)
+            if (incident is null && run.RecordId is int recordId)
             {
                 context = await tools.ReadIncidentAsync(recordId, officerId, isAdmin, timeout.Token)
                     ?? throw new AgentFailure("The conversation's incident is no longer available to you.");
@@ -197,7 +243,7 @@ public sealed partial class AgentHarness
             var memory = string.IsNullOrEmpty(run.MemoryJson) ? ChatMemory.Empty
                 : JsonSerializer.Deserialize<ChatMemory>(run.MemoryJson, AgentJson.Options) ?? ChatMemory.Empty;
             var recall = ChatRecall.Empty;
-            if (memory.RecordIds.Count > 0 || memory.Lookups.Count > 0)
+            if (incident is null && (memory.RecordIds.Count > 0 || memory.Lookups.Count > 0))
             {
                 trace.Begin();
                 var known = await tools.KnownRecordsAsync(memory.RecordIds, officerId, isAdmin, timeout.Token);
@@ -210,9 +256,11 @@ public sealed partial class AgentHarness
 
             ChatReply reply;
             if (Mode == "codex")
-                reply = await CodexAgentLoopAsync(question, history, context, categories, recall, officerId, isAdmin, chosen, trace, timeout.Token);
+                reply = await CodexAgentLoopAsync(question, incident is null ? history : intakeHistory, context, categories, recall,
+                    officerId, isAdmin, chosen, trace, timeout.Token, incident);
             else if (Mode is "openai" or "chatgpt")
-                reply = await OpenAiChatAsync(question, history, context, categories, recall, officerId, isAdmin, personalModel ?? chosen, target, trace, timeout.Token);
+                reply = await OpenAiChatAsync(question, incident is null ? history : intakeHistory, context, categories, recall,
+                    officerId, isAdmin, personalModel ?? chosen, target, trace, timeout.Token, incident);
             else
             {
                 // Local mode has no model to plan with, so the harness runs a fixed search and register lookup.
@@ -234,11 +282,14 @@ public sealed partial class AgentHarness
                 reply = AgentChat.LocalReply(question, context, hits, register, trace);
                 AgentChat.ValidateReply(reply, trace.Seen);
             }
+            if (incident is not null) AgentChat.ValidateReply(reply, trace.Seen);
             var citations = reply.CitedRecordIds.Distinct().Select(rid => new ChatCitation(rid, trace.Seen[rid])).ToArray();
             trace.Step("validate", "check_citations", citations.Length == 0
                 ? "The answer cites no records."
                 : $"Confirmed {citations.Length} citation(s) against records the agent read or retrieved.");
-            messages.Add(new("assistant", reply.Answer.Trim(), DateTime.UtcNow, citations));
+            messages.Add(new("assistant", reply.Answer.Trim(), DateTime.UtcNow, citations,
+                IntakeId: incident?.AwaitingDetails == true ? incident.IntakeId : null,
+                IntakeMode: incident?.AwaitingDetails == true ? incident.Mode : null));
             run.MemoryJson = JsonSerializer.Serialize(Remember(memory, trace, turn, context?.RecordId, reply.CitedRecordIds), AgentJson.Options);
             run.Status = "open";
         }
@@ -248,7 +299,7 @@ public sealed partial class AgentHarness
             run.Error = ct.IsCancellationRequested ? "The request was cancelled." : $"The assistant timed out after {limit} seconds. Try a more focused question.";
         }
         catch (AgentFailure ex) { run.Status = "open"; run.Error = ex.Message; }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or HttpRequestException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or HttpRequestException or DbUpdateException)
         {
             run.Status = "open";
             run.Error = "The assistant could not answer. Check the connection and try again.";
@@ -265,8 +316,11 @@ public sealed partial class AgentHarness
             run.CompletedAt = DateTime.UtcNow;
             await store.SaveChangesAsync(CancellationToken.None);
         }
-        return ChatView(run);
+        return await WithActionsAsync(run, incidentActions, CancellationToken.None);
     }
+
+    private static async Task<AgentChatView> WithActionsAsync(AgentRun run, ChatIncidentActions? actions, CancellationToken ct)
+        => actions is null ? ChatView(run) : ChatView(run) with { Actions = await actions.ListAsync(run.Id, run.OfficerId, ct) };
 
     private static List<T> Read<T>(string? json)
         => json is null ? [] : JsonSerializer.Deserialize<List<T>>(json, AgentJson.Options) ?? [];
@@ -279,9 +333,9 @@ public sealed partial class AgentHarness
             r.CompletedAt, r.RecordId, r.Error, messages, Read<AgentStep>(r.StepsJson), r.TranscriptJson is not null);
     }
 
-    /// <summary>OpenAI chat: the model calls the read-only tools natively; failed checks get one repair.</summary>
+    /// <summary>OpenAI chat calls tools natively. Failed answer checks get one repair.</summary>
     private async Task<ChatReply> OpenAiChatAsync(string question, IReadOnlyList<ChatMessage> history, IncidentSource? context,
-        string[] categories, ChatRecall recall, int officerId, bool isAdmin, string? chosen, ChatGptTarget? target, AgentTrace trace, CancellationToken ct)
+        string[] categories, ChatRecall recall, int officerId, bool isAdmin, string? chosen, ChatGptTarget? target, AgentTrace trace, CancellationToken ct, ChatIncidentTool? incident)
     {
         AgentRepair? repair = null;
         for (var attempt = 1; ; attempt++)
@@ -289,7 +343,7 @@ public sealed partial class AgentHarness
             trace.Attempts = attempt;
             trace.Begin();
             var candidate = await model.ChatAsync(AgentChat.SerializeEvidence(question, history, context, categories, recall, repair),
-                tools, officerId, isAdmin, trace, ct, chosen, target);
+                tools, officerId, isAdmin, trace, ct, chosen, target, incident);
             trace.Begin();
             try
             {

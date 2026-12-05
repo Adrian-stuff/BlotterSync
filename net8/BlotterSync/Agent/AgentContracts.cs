@@ -41,6 +41,7 @@ public sealed record AgentRunExport(AgentView Run, int OfficerId, IReadOnlyList<
 public sealed class AgentChatRequest
 {
     public string? ConversationId { get; set; }
+    public Guid? MessageId { get; set; }
     /// <summary>Optional incident the conversation is about. Only used when a conversation starts.</summary>
     public int? RecordId { get; set; }
     [Required, StringLength(2000, MinimumLength = 1)] public string Message { get; set; } = "";
@@ -59,11 +60,12 @@ public sealed record ChatMemory(IReadOnlyList<ChatLookup> Lookups, IReadOnlyList
     public const int MaxRecords = 80;
     public static readonly ChatMemory Empty = new([], []);
 }
-public sealed record ChatMessage(string Role, string Content, DateTime At, IReadOnlyList<ChatCitation>? Citations = null);
+public sealed record ChatMessage(string Role, string Content, DateTime At, IReadOnlyList<ChatCitation>? Citations = null, Guid? MessageId = null,
+    Guid? IntakeId = null, string? IntakeMode = null);
 public sealed record ChatReply(string Answer, int[] CitedRecordIds);
 public sealed record AgentChatView(string Id, string Title, string Mode, string Status, DateTime CreatedAt,
     DateTime? UpdatedAt, int? RecordId, string? Error, IReadOnlyList<ChatMessage> Messages,
-    IReadOnlyList<AgentStep> Steps, bool HasPromptLog);
+    IReadOnlyList<AgentStep> Steps, bool HasPromptLog, IReadOnlyList<ChatIncidentActionView>? Actions = null);
 
 public sealed class AgentReview
 {

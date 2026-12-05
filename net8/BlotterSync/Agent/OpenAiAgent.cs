@@ -45,18 +45,30 @@ public sealed class OpenAiAgent(HttpClient http, IConfiguration config)
         return AgentDraft.ParseDraft(text, model ?? Model, trace);
     }
 
-    public async Task<ChatReply> ChatAsync(string prompt, AgentTools tools, int officerId, bool isAdmin,
-        AgentTrace trace, CancellationToken ct, string? model = null, ChatGptTarget? chatgpt = null)
+    internal async Task<ChatReply> ChatAsync(string prompt, AgentTools tools, int officerId, bool isAdmin,
+        AgentTrace trace, CancellationToken ct, string? model, ChatGptTarget? chatgpt, ChatIncidentTool? incident)
     {
-        var text = await CompleteAsync(AgentChat.Instructions, prompt, "chat_reply", AgentChat.Schema, ChatToolDefinitions,
-            (name, args) => tools.ExecuteAsync(name, args, officerId, isAdmin, null, trace, ct, anyRecordInScope: true), model ?? Model, trace, ct,
-            maxTurns: AgentChatLoop.MaxToolCalls + 2, chatgpt: chatgpt);
-        return AgentChat.ParseReply(text, model ?? Model, trace);
+        ChatReply? actionReply = null;
+        async Task<string> ExecuteAsync(string name, string args)
+        {
+            if (incident is null)
+                return await tools.ExecuteAsync(name, args, officerId, isAdmin, null, trace, ct, anyRecordInScope: true);
+            if (name != ChatIncidentTool.Name) throw new AgentFailure("This turn only supports preparing the incident report.");
+            actionReply = await incident.InvokeAsync(args, trace, ct);
+            return JsonSerializer.Serialize(actionReply, AgentJson.Options);
+        }
+
+        var instructions = incident is null ? AgentChat.Instructions : ChatIncidentTool.Instructions;
+        var definitions = incident is null ? ChatToolDefinitions : new[] { ChatIncidentTool.Definition };
+        var text = await CompleteAsync(instructions, prompt, "chat_reply", AgentChat.Schema, definitions, ExecuteAsync,
+            model ?? Model, trace, ct, maxTurns: AgentChatLoop.MaxToolCalls + 2, chatgpt: chatgpt,
+            stopAfterTool: () => actionReply is not null);
+        return actionReply ?? AgentChat.ParseReply(text, model ?? Model, trace);
     }
 
     private async Task<string?> CompleteAsync(string instructions, string prompt, string schemaName, JsonElement schema,
         object[] toolDefinitions, Func<string, string, Task<string>> execute, string model, AgentTrace trace, CancellationToken ct,
-        int maxTurns = 4, ChatGptTarget? chatgpt = null)
+        int maxTurns = 4, ChatGptTarget? chatgpt = null, Func<bool>? stopAfterTool = null)
     {
         trace.Log("user", "evidence", prompt);
         var input = new List<object> { new { role = "user", content = prompt } };
@@ -86,6 +98,7 @@ public sealed class OpenAiAgent(HttpClient http, IConfiguration config)
                     trace.Log("tool_call", name, arguments);
                     var result = await execute(name, arguments);
                     trace.Log("tool_result", name, result);
+                    if (stopAfterTool?.Invoke() == true) return null;
                     input.Add(new { type = "function_call_output", call_id = item.GetProperty("call_id").GetString(), output = result });
                     trace.Begin();
                 }
