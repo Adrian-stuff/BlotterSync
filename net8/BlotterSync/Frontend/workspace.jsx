@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api, clearSession, download, stream } from "./api";
 import { Icon } from "./icons";
 import { ChatPage } from "./chat";
-import { Brand, Shell, deskPages } from "./shell";
+import { AdminView } from "./admin";
+import { Brand, Shell, allPages, barangayPages, workspaceHome } from "./shell";
 import { Assistant, Button, Connections, History, Intake, Metrics, QueueSummary, Register } from "./workspace-views";
 
 export { Brand };
@@ -12,7 +13,7 @@ const narrow = () => matchMedia("(max-width: 980px)").matches;
 
 function pageFromHash() {
   const key = location.hash.slice(1);
-  return Object.hasOwn(deskPages, key) ? key : "overview";
+  return Object.hasOwn(allPages, key) ? key : "overview";
 }
 
 const preview = [
@@ -26,7 +27,6 @@ function SignIn({ onSession, expired }) {
   const [busy, setBusy] = useState(false);
   const [demo, setDemo] = useState(false);
   const [reveal, setReveal] = useState(false);
-  const next = new URLSearchParams(location.search).get("next");
   useEffect(() => {
     const request = new AbortController();
     api("/api/emergency-hotlines", { signal: request.signal }).then(directory => setDemo(directory.demo)).catch(() => {});
@@ -40,9 +40,7 @@ function SignIn({ onSession, expired }) {
       const session = await api(data ? "/api/Auth/Login" : "/api/Auth/Demo", { method: "POST", data });
       localStorage.setItem("jwtToken", session.token);
       localStorage.setItem("userRole", session.role);
-      // Return to the page that asked for the sign-in.
-      if (next === "dashboard") location.replace("/dashboard.html");
-      else onSession(session.token);
+      onSession(session.token);
     } catch (error) {
       setMessage(error.status === 401 ? "That username and password don't match an officer account. Check both and try again." : error.message);
       setBusy(false);
@@ -69,7 +67,7 @@ function SignIn({ onSession, expired }) {
         event.preventDefault();
         signIn(Object.fromEntries(new FormData(event.currentTarget)));
       }}>
-        <h1>Staff sign-in</h1><p>{next === "dashboard" ? "Sign in to open the administrator dashboard." : "Sign in with your officer account."}</p>
+        <h1>Staff sign-in</h1><p>Sign in with your officer or administrator account.</p>
         {(message || expired) && <p className="error-banner" role="alert"><Icon name="alert" />{message || "Your session has ended. Sign in to continue."}</p>}
         <div className="form-field"><label htmlFor="username">Username</label>
           <input id="username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={50} autoFocus /></div>
@@ -86,7 +84,17 @@ function SignIn({ onSession, expired }) {
   </div>;
 }
 
+// Staff and administrators share one workspace at /dashboard.html; the older addresses land there.
+function canonicalAddress() {
+  if (location.pathname === workspaceHome) return;
+  const params = new URLSearchParams(location.search);
+  params.delete("next");
+  const query = params.toString();
+  history.replaceState(null, "", workspaceHome + (query ? "?" + query : "") + location.hash);
+}
+
 export function Workspace() {
+  useState(canonicalAddress);
   const [token, setToken] = useState(() => localStorage.getItem("jwtToken"));
   const [expired, setExpired] = useState(() => new URLSearchParams(location.search).has("expired"));
   const endSession = useCallback((expired = false) => {
@@ -116,6 +124,8 @@ function Desk({ token, endSession }) {
   const [filing, setFiling] = useState(false);
   const [fileError, setFileError] = useState("");
   const [draftUsed, setDraftUsed] = useState(false);
+  const [encoding, setEncoding] = useState(false);
+  const [modelChoice, setModelChoice] = useState(() => localStorage.getItem("blottersync.agentModel") || "");
   const pending = useRef(null);
   const call = useCallback(async (path, options) => {
     try {
@@ -167,10 +177,17 @@ function Desk({ token, endSession }) {
 
   const categoryIndex = React.useMemo(() => new Map(data?.categories.map(entry => [entry.categoryId, entry.name])), [data?.categories]);
   const category = useCallback(record => categoryIndex.get(record.categoryId) || "Uncategorized incident", [categoryIndex]);
-  const locked = running || reviewing || filing || chatting;
+  const locked = running || reviewing || filing || chatting || encoding;
+  // A remembered model the server no longer offers falls back to the default.
+  const agentModel = data?.agent.models?.some(o => (o.id || "") === modelChoice) ? modelChoice : "";
+  const chooseModel = useCallback(value => {
+    setModelChoice(value);
+    if (value) localStorage.setItem("blottersync.agentModel", value); else localStorage.removeItem("blottersync.agentModel");
+  }, []);
   const streamChat = useCallback(options => guarded(stream, "/api/agent/chat/stream", options), [guarded]);
   const clearChatContext = useCallback(() => setChatContext(null), []);
-  const panelOpen = page !== "chat" && page !== "settings" && Boolean(selected || run || running);
+  const adminPage = Object.hasOwn(barangayPages, page);
+  const panelOpen = page !== "chat" && page !== "settings" && !adminPage && Boolean(selected || run || running);
 
   // The page lives in the address, so Back, Forward and reload keep your place.
   function show(next) {
@@ -251,7 +268,7 @@ function Desk({ token, endSession }) {
       await guarded(stream, "/api/agent/runs/stream", {
         signal: controller.signal,
         data: { workflow, recordId: workflow === "incident_summary" ? record.recordId : null,
-          notes: workflow === "intake_draft" ? intake.notes : "" },
+          notes: workflow === "intake_draft" ? intake.notes : "", model: agentModel || null },
         onEvent: event => {
           if (event.type === "step") setLiveSteps(previous => [...previous, event.step]);
           if (event.type === "run") result = event.run;
@@ -358,7 +375,7 @@ function Desk({ token, endSession }) {
     </div>
   </main>;
   const { me, records, categories, runs, agent, sync } = data;
-  const [, label, heading, description] = deskPages[page];
+  const [, label, heading, description] = allPages[page];
   const reviewCount = runs.filter(r => r.status === "needs_review").length;
   const actions = {
     cancel: () => pending.current?.abort(), close: closePanel,
@@ -372,17 +389,22 @@ function Desk({ token, endSession }) {
   return <Shell me={me} sync={sync} current={page} label={label} onNavigate={key => navigate(key)} onSignOut={() => endSession()}
     counts={{ incidents: { value: records.length, label: records.length + " incidents" },
       history: { value: reviewCount, attention: true, label: reviewCount + " drafts awaiting review" } }}>
-    <main id="main">
+    <main id="main" className={page === "chat" ? "chat-main" : undefined}>
       {me.demo && <div className="demo-banner">Demo workspace <span>All incident records are synthetic.</span></div>}
       {error && <div className="error-banner" role="alert"><Icon name="alert" /><span>{error}</span></div>}
-      <div className="page-heading"><div><h1>{heading}</h1><p>{description}</p></div>
-        {page !== "intake" && <Button kind="primary" icon="plus" onClick={() => navigate("intake")}>New incident</Button>}</div>
+      {page !== "chat" && <div className="page-heading"><div><h1>{heading}</h1><p>{description}</p></div>
+        {page === "records" ? <Button kind="primary" icon="plus" onClick={() => setEncoding(true)}>Encode new blotter</Button>
+          : page !== "intake" && !adminPage && <Button kind="primary" icon="plus" onClick={() => navigate("intake")}>New incident</Button>}</div>}
       {page === "overview" && <Metrics records={records} onFilter={status => navigate("incidents", status)} />}
-      {page === "chat" ? <ChatPage call={call} streamChat={streamChat} records={records} agent={agent}
+      {adminPage ? <AdminView key={page} view={page} me={me} records={records} categories={categories} call={call} guarded={guarded}
+        encoding={encoding} setEncoding={setEncoding} notify={setToast}
+        onFiled={record => setData(previous => ({ ...previous, records: [record, ...previous.records] }))} />
+      : page === "chat" ? <ChatPage call={call} streamChat={streamChat} records={records} agent={agent}
+        model={agentModel} setModel={chooseModel}
         context={chatContext} clearContext={clearChatContext} setBusy={setChatting}
         exportRun={id => exportRuns({ id, format: "markdown" })}
         openRecord={record => { setRegisterStatus("all"); show("incidents"); setSelected(record); setRun(null); }} />
-      : page === "settings" ? <Connections sync={sync} agent={agent} refresh={refresh} refreshing={refreshing} /> : <div className="workspace-grid">
+      : page === "settings" ? <Connections sync={sync} agent={agent} refresh={refresh} refreshing={refreshing} model={agentModel} setModel={chooseModel} /> : <div className="workspace-grid">
         <div className="min-w-0">
           {page === "intake" ? <Intake fields={intake} setFields={setIntake} categories={categories} model={agent.mode}
             generate={() => generate("intake_draft")} file={fileIncident} busy={running || reviewing} message={fileError} filing={filing}

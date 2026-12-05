@@ -1,9 +1,30 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./icons";
-import { usesAi, when } from "./api";
-import { Button, Timeline } from "./workspace-views";
+import { chatMemory, usesAi, when } from "./api";
+import { Button, ModelPicker, Timeline } from "./workspace-views";
 
 const time = { hour: "2-digit", minute: "2-digit" };
+
+function parse(value) {
+  return value ? new Date(/[zZ]$|[+-]\d\d:\d\d$/.test(value) ? value : value + "Z") : null;
+}
+
+// "14:05" today, "Yesterday", then "Dec 3".
+function stamp(value) {
+  const date = parse(value);
+  if (!date || Number.isNaN(date.getTime())) return "";
+  const day = d => when(d.toISOString(), { year: "numeric" });
+  const now = new Date();
+  if (day(date) === day(now)) return when(value, { month: undefined, day: undefined, ...time });
+  if (day(date) === day(new Date(now.getTime() - 864e5))) return "Yesterday";
+  return when(value);
+}
+
+function group(value) {
+  const date = parse(value);
+  const age = date ? (Date.now() - date.getTime()) / 864e5 : Infinity;
+  return age < 1 && stamp(value).includes(":") ? "Today" : age < 7 ? "This week" : "Earlier";
+}
 
 // The composer grows with its text up to its max height.
 function grow(field) {
@@ -17,23 +38,65 @@ function suggestions(record) {
     : ["Which incidents are still pending?", "Find incidents similar to a missing bicycle.", "Which categories can I use for noise complaints?"];
 }
 
-const workingText = {
-  plan: "Planning…", read: "Reading the incident…", retrieve: "Searching your records…",
-  generate: "Writing the answer…", validate: "Checking citations…",
-};
-
-// The bubble only says what the assistant is doing; step results belong in the process panel.
-function workingLabel(steps) {
+// What the assistant is doing after the latest finished step. Every label names real work in progress.
+function nextLabel(steps) {
   const last = steps.at(-1);
-  if (!last) return "Starting…";
-  if (last.phase === "retrieve" && last.tool === "lookup_register") return "Writing the answer…";
-  return workingText[last.phase] || "Working…";
+  if (!last) return "Starting";
+  if (last.outcome === "retry") return "Fixing the answer";
+  if (last.tool === "decide") return "Looking it up";
+  if (last.tool === "compose_answer") return "Checking citations";
+  if (last.tool === "codex_thinking") return "Thinking";
+  // After the plan or any lookup, the model decides what to do next.
+  if (["plan", "read", "retrieve"].includes(last.phase)) return "Deciding the next step";
+  return last.phase === "generate" ? "Writing the answer" : "Working";
 }
 
-function Message({ message, records, openRecord }) {
+const seconds = ms => ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : ms + " ms";
+
+function StepList({ steps }) {
+  // The model's own notes lead; what each lookup found sits under it, like a work log.
+  return steps.filter(step => step.tool !== "plan").map((step, i) => <li key={i} className={"process-step"
+    + (step.tool === "decide" ? " note" : step.phase === "read" || step.phase === "retrieve" ? " result" : "")
+    + (step.outcome && step.outcome !== "ok" ? " " + step.outcome : "")}>
+    <span className="process-mark" aria-hidden="true" />
+    <span className="process-text">{step.detail}</span>
+    {step.durationMs > 0 && <span className="process-time tabular-nums">{seconds(step.durationMs)}</span>}
+  </li>);
+}
+
+// Live list of what the assistant has done, with the step in progress and its running time.
+function LiveProcess({ steps }) {
+  const since = useRef(Date.now());
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { since.current = Date.now(); setNow(Date.now()); }, [steps.length]);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const waited = Math.max(0, Math.floor((now - since.current) / 1000));
+  return <ul className="process-list" aria-live="polite">
+    <StepList steps={steps} />
+    <li className="process-step current" role="status"><span className="process-mark" aria-hidden="true" />
+      <span className="process-text">{nextLabel(steps)}…</span>
+      <span className="process-time tabular-nums">{waited} s</span></li>
+  </ul>;
+}
+
+// A finished answer keeps its steps one click away, like a work log.
+function WorkLog({ steps }) {
+  if (!steps?.length) return null;
+  const total = steps.reduce((sum, step) => sum + (step.durationMs || 0), 0);
+  return <details className="work-log">
+    <summary>Worked for {seconds(total)} · {steps.length} steps</summary>
+    <ul className="process-list"><StepList steps={steps} /></ul>
+  </details>;
+}
+
+function Message({ message, records, openRecord, steps }) {
   const officer = message.role === "user";
   return <li className={"chat-message " + (officer ? "from-officer" : "from-assistant")}>
     <span className="chat-author">{officer ? "You" : "Assistant"} · {when(message.at, time)}</span>
+    {!officer && <WorkLog steps={steps} />}
     <div className="chat-bubble">{message.content}</div>
     {message.citations?.length > 0 && <div className="chat-citations" aria-label="Cited records">
       {message.citations.map(cite => {
@@ -46,14 +109,21 @@ function Message({ message, records, openRecord }) {
   </li>;
 }
 
-export function ChatPage({ call, streamChat, exportRun, records, context, clearContext, openRecord, agent, setBusy }) {
-  const [chats, setChats] = useState([]);
-  const [chat, setChat] = useState(null);
-  const [text, setText] = useState("");
+export function ChatPage({ call, streamChat, exportRun, records, context, clearContext, openRecord, agent, setBusy, model = "", setModel }) {
+  // Start from where the officer left off, so coming back shows the same conversation at once.
+  const remembered = chatMemory.read();
+  const resume = !context && remembered.id !== "";
+  const [chats, setChats] = useState(() => remembered.chats || []);
+  const [listed, setListed] = useState(Boolean(remembered.chats));
+  const [chat, setChat] = useState(() => resume && remembered.chat?.id === remembered.id ? remembered.chat : null);
+  const [loading, setLoading] = useState(() => resume && !(remembered.chat && remembered.chat.id === remembered.id));
+  const [text, setText] = useState(() => remembered.draft || "");
   const [pending, setPending] = useState(null);
   const [liveSteps, setLiveSteps] = useState([]);
   const [error, setError] = useState("");
   const [allTurns, setAllTurns] = useState(false);
+  const [rail, setRail] = useState(false);
+  const [process, setProcess] = useState(false);
   const request = useRef(null);
   const thread = useRef(null);
   const input = useRef(null);
@@ -62,29 +132,65 @@ export function ChatPage({ call, streamChat, exportRun, records, context, clearC
   const contextId = chat ? chat.recordId : context?.recordId;
   const contextRecord = contextId == null ? null : records.find(r => r.recordId === contextId);
 
-  const loadChats = useCallback(signal => call("/api/agent/chats", { signal }).then(setChats), [call]);
+  const remember = useCallback(next => {
+    setChat(next);
+    chatMemory.write({ id: next ? next.id : "", chat: next });
+  }, []);
+  const loadChats = useCallback(signal => call("/api/agent/chats", { signal }).then(list => {
+    setChats(list);
+    setListed(true);
+    chatMemory.write({ chats: list });
+    return list;
+  }), [call]);
+
   useEffect(() => {
     const controller = new AbortController();
-    loadChats(controller.signal).catch(() => {});
+    const { signal } = controller;
+    // Arriving from an incident starts a new conversation about it.
+    if (context) chatMemory.write({ id: "", chat: null });
+    loadChats(signal).then(list => {
+      if (!resume) return;
+      // Refresh the remembered conversation, or open the latest one on a first visit.
+      const id = remembered.id ?? list[0]?.id;
+      if (!id) return;
+      return call("/api/agent/chats/" + encodeURIComponent(id), { signal }).then(remember);
+    }).catch(failure => {
+      if (failure.name === "AbortError") return;
+      if (failure.status === 404) remember(null); else setError(failure.message);
+    }).finally(() => { if (!signal.aborted) setLoading(false); });
     return () => { controller.abort(); request.current?.abort(); };
-  }, [loadChats]);
+    // Runs once per visit to the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => { setBusy(sending); }, [sending, setBusy]);
   useEffect(() => { if (input.current) grow(input.current); }, [text]);
+  useEffect(() => { chatMemory.write({ draft: text }); }, [text]);
   useEffect(() => {
     const node = thread.current;
     if (node) node.scrollTop = node.scrollHeight;
-  }, [chat?.messages.length, pending, liveSteps.length]);
+  }, [chat?.id, chat?.messages.length, pending, liveSteps.length]);
+  useEffect(() => {
+    if (!rail && !process) return;
+    const close = e => { if (e.key === "Escape") { setRail(false); setProcess(false); } };
+    addEventListener("keydown", close);
+    return () => removeEventListener("keydown", close);
+  }, [rail, process]);
 
   async function open(id) {
     if (sending) return;
     setError("");
     setAllTurns(false);
-    if (!id) { setChat(null); setText(""); input.current?.focus(); return; }
+    setRail(false);
+    if (!id) { remember(null); setText(""); input.current?.focus(); return; }
+    if (id === chat?.id) return;
+    setLoading(true);
     try {
-      setChat(await call("/api/agent/chats/" + encodeURIComponent(id)));
+      remember(await call("/api/agent/chats/" + encodeURIComponent(id)));
       clearContext();
     } catch (failure) {
       setError(failure.message);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -102,21 +208,21 @@ export function ChatPage({ call, streamChat, exportRun, records, context, clearC
       let result = null;
       await streamChat({
         signal: controller.signal,
-        data: { conversationId: chat?.id ?? null, recordId: chat ? null : context?.recordId ?? null, message: content },
+        data: { conversationId: chat?.id ?? null, recordId: chat ? null : context?.recordId ?? null, message: content, model: model || null },
         onEvent: event => {
           if (event.type === "step") setLiveSteps(previous => [...previous, event.step]);
           if (event.type === "chat") result = event.chat;
         },
       });
       if (!result) throw new Error("The assistant stopped before answering. Try again.");
-      setChat(result);
+      remember(result);
       if (result.error) setText(content);
       clearContext();
       loadChats().catch(() => {});
     } catch (failure) {
       if (failure.name === "AbortError") setError("Stopped. Your message was kept in the conversation without an answer.");
       else { setError(failure.message); setText(content); }
-      if (chat) call("/api/agent/chats/" + encodeURIComponent(chat.id)).then(setChat).catch(() => {});
+      if (chat) call("/api/agent/chats/" + encodeURIComponent(chat.id)).then(remember).catch(() => {});
       loadChats().catch(() => {});
     } finally {
       request.current = null;
@@ -128,23 +234,74 @@ export function ChatPage({ call, streamChat, exportRun, records, context, clearC
   const turns = useMemo(() => Math.max(0, ...(chat?.steps || []).map(step => step.turn || 0)), [chat]);
   const steps = sending ? liveSteps : (chat?.steps || []).filter(step => allTurns || (step.turn || 0) === turns);
   const messages = chat?.messages || [];
+  // Steps of each answered turn, so every reply can show how it was produced.
+  const stepsByTurn = useMemo(() => {
+    const map = new Map();
+    for (const step of chat?.steps || []) map.set(step.turn || 1, [...(map.get(step.turn || 1) || []), step]);
+    return map;
+  }, [chat]);
+  const sections = useMemo(() => {
+    const out = [];
+    for (const item of chats) {
+      const label = group(item.updatedAt || item.createdAt);
+      if (out.at(-1)?.label !== label) out.push({ label, items: [] });
+      out.at(-1).items.push(item);
+    }
+    return out;
+  }, [chats]);
+  const title = chat?.title || (contextRecord ? "New conversation about " + contextRecord.trackingNumber : "New conversation");
+  const record = id => records.find(r => r.recordId === id);
 
-  return <div className="workspace-grid chat-layout">
-    <section className="panel chat-panel min-w-0" aria-label="Conversation">
+  return <div className={"chat-layout" + (rail ? " rail-open" : "") + (process ? " process-open" : "")}>
+    <nav className="chat-rail" aria-label="Conversations">
+      <div className="chat-rail-head">
+        <h2>Conversations</h2>
+        <Button kind="quiet" icon="plus" onClick={() => open(null)} disabled={sending || (!chat && !loading)}>New</Button>
+      </div>
+      <div className="chat-rail-list">
+        {!listed ? <p className="chat-rail-note">Loading…</p>
+          : chats.length === 0 ? <p className="chat-rail-note">Your conversations appear here. Each one keeps its answers and cited records.</p>
+          : sections.map(section => <section key={section.label}>
+            <h3>{section.label}</h3>
+            <ul>{section.items.map(item => {
+              const about = item.recordId == null ? null : record(item.recordId);
+              const active = item.id === chat?.id;
+              return <li key={item.id}><button type="button" className={"chat-rail-item" + (active ? " active" : "")}
+                aria-current={active ? "true" : undefined} disabled={sending} onClick={() => open(item.id)}>
+                <span className="chat-rail-title">{item.title}</span>
+                <span className="chat-rail-meta">
+                  {about && <span className="tracking">{about.trackingNumber}</span>}
+                  <span>{item.messageCount ? Math.ceil(item.messageCount / 2) + (item.messageCount > 2 ? " questions" : " question") : "No answer yet"}</span>
+                  <span className="ml-auto">{stamp(item.updatedAt || item.createdAt)}</span>
+                </span>
+              </button></li>;
+            })}</ul>
+          </section>)}
+      </div>
+    </nav>
+    {(rail || process) && <button type="button" className="chat-scrim" aria-label="Close panel" tabIndex={-1}
+      onClick={() => { setRail(false); setProcess(false); }} />}
+
+    <section className="chat-panel min-w-0" aria-label="Conversation">
       <div className="chat-toolbar">
-        <label className="sr-only" htmlFor="chat-select">Conversation</label>
-        <select id="chat-select" value={chat?.id || ""} onChange={e => open(e.target.value)} disabled={sending}>
-          <option value="">New conversation</option>
-          {chats.map(item => <option key={item.id} value={item.id}>{item.title} · {when(item.updatedAt || item.createdAt, time)}</option>)}
-        </select>
-        <Button kind="quiet" icon="plus" onClick={() => open(null)} disabled={sending || !chat}>New chat</Button>
+        <button type="button" className="icon-button rail-toggle" aria-label="Show conversations" aria-expanded={rail}
+          onClick={() => setRail(value => !value)}><Icon name="history" /></button>
+        <div className="chat-heading">
+          <h2>{title}</h2>
+          <small>{chat ? Math.ceil(messages.length / 2) + (messages.length > 2 ? " questions" : " question") + " · " + stamp(chat.updatedAt || chat.createdAt)
+            : usesAi(agent.mode) ? "Answers cite the records they used" : "Local search mode"}</small>
+        </div>
+        {setModel && <ModelPicker agent={agent} value={model} onChange={setModel} disabled={sending} id="chat-model" compact />}
+        <Button kind="quiet" icon="spark" className="process-toggle" aria-expanded={process}
+          onClick={() => setProcess(value => !value)}>{sending ? "Live" : "Process"}</Button>
       </div>
       {contextRecord && <div className="chat-context"><Icon name="file" />
         <span>About <strong>{contextRecord.trackingNumber}</strong> · {contextRecord.location}</span>
         {!chat && <button type="button" className="icon-button ml-auto" aria-label="Remove incident context" onClick={clearContext}><Icon name="close" /></button>}
       </div>}
-      <div className="chat-thread" ref={thread}>
-        {messages.length === 0 && !sending ? <div className="chat-empty">
+      <div className="chat-thread" ref={thread} aria-busy={loading}>
+        {loading && !chat ? <div className="chat-loading" role="status">Opening your last conversation…</div>
+          : messages.length === 0 && !sending ? <div className="chat-empty">
           <span className="assistant-symbol"><Icon name="chat" /></span>
           <h2>{contextRecord ? "Ask about this incident" : "Ask about your records"}</h2>
           <p>{usesAi(agent.mode)
@@ -153,11 +310,12 @@ export function ChatPage({ call, streamChat, exportRun, records, context, clearC
           <div className="chat-suggestions">{suggestions(contextRecord).map(item =>
             <button key={item} type="button" className="workflow-option" onClick={() => send(item)}><Icon name="spark" /><span>{item}</span></button>)}</div>
         </div> : <ol className="chat-messages">
-          {messages.map((message, i) => <Message key={i} message={message} records={records} openRecord={openRecord} />)}
+          {messages.map((message, i) => <Message key={i} message={message} records={records} openRecord={openRecord}
+            steps={message.role === "assistant" ? stepsByTurn.get(messages.slice(0, i + 1).filter(m => m.role === "assistant").length) : null} />)}
           {sending && <>
             <Message message={{ role: "user", content: pending, at: new Date().toISOString() }} records={records} openRecord={openRecord} />
             <li className="chat-message from-assistant" role="status"><span className="chat-author">Assistant</span>
-              <div className="chat-bubble typing">{workingLabel(liveSteps)}</div></li>
+              <LiveProcess steps={liveSteps} /></li>
           </>}
         </ol>}
         {(error || (!sending && chat?.error)) && <p className="error chat-error" role="alert">{error || chat.error}</p>}
@@ -166,7 +324,7 @@ export function ChatPage({ call, streamChat, exportRun, records, context, clearC
         <label className="sr-only" htmlFor="chat-input">Message</label>
         <div className="composer-box">
         <textarea id="chat-input" ref={input} rows={1} maxLength={2000} value={text} disabled={sending}
-          placeholder={contextRecord ? "Ask about " + contextRecord.trackingNumber + "…" : "Ask about your incident records…"}
+          placeholder={contextRecord ? "Ask about " + contextRecord.trackingNumber + "…" : chat ? "Ask a follow-up…" : "Ask about your incident records…"}
           onChange={e => setText(e.target.value)}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
         {sending ? <Button onClick={() => request.current?.abort()}>Stop</Button>
@@ -175,10 +333,12 @@ export function ChatPage({ call, streamChat, exportRun, records, context, clearC
         <p className="chat-footnote">Answers can be wrong, so check the cited records. The assistant cannot change records. <span className="hidden sm:inline"><kbd>Enter</kbd> sends, <kbd>Shift</kbd> <kbd>Enter</kbd> adds a line.</span></p>
       </form>
     </section>
-    <aside className="panel assistant-panel" aria-label="Agent process">
+
+    <aside className="assistant-panel chat-process" aria-label="Agent process">
       <div className="assistant-top"><span className="assistant-symbol"><Icon name="spark" /></span>
         <div><h2>Agent process</h2><small>{sending ? "Live" : turns ? (allTurns ? "All turns" : "Turn " + turns) : "Waiting for a question"}
-          {" · "}{agent.mode === "codex" ? "Local Codex" : usesAi(agent.mode) ? "AI connected" : "Local search"}</small></div></div>
+          {" · "}{agent.mode === "codex" ? "Local Codex" : usesAi(agent.mode) ? "AI connected" : "Local search"}</small></div>
+        <button type="button" className="icon-button ml-auto process-close" aria-label="Close agent process" onClick={() => setProcess(false)}><Icon name="close" /></button></div>
       {sending || steps.length ? <Timeline steps={steps} live={sending} />
         : <p className="assistant-note">Each answer shows its plan, retrieved records, tool calls and citation checks here.</p>}
       {!sending && chat && <div className="button-row trace-export">

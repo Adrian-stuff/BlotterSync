@@ -350,6 +350,11 @@ await using (var scope = app.Services.CreateAsyncScope())
     await scope.ServiceProvider.GetRequiredService<MediationStorage>().InitializeAsync();
 }
 if (demoEnabled) await DemoData.SeedAsync(app.Services);
+if (BlotterSync.Operations.AdminProvisioning.Requested(args))
+{
+    Environment.ExitCode = await BlotterSync.Operations.AdminProvisioning.RunAsync(app.Services, args);
+    return;
+}
 
 if (fixturePreview)
 {
@@ -384,9 +389,21 @@ else if (!app.Environment.IsDevelopment())
 {
     app.UseHttpsRedirection();
 }
+// The public safety portal is the landing page; staff and administrators work at /dashboard.html.
+// Without a portal build, / keeps serving the staff workspace.
+var portalBuilt = File.Exists(Path.Combine(app.Environment.WebRootPath ?? "wwwroot", "portal", "index.html"));
+app.Use(async (context, next) =>
+{
+    if (portalBuilt && context.Request.Path == "/" && (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)))
+    {
+        context.Response.Redirect("/portal/");
+        return;
+    }
+    await next();
+});
 var defaults = new DefaultFilesOptions();
 defaults.DefaultFileNames.Clear();
-defaults.DefaultFileNames.Add("workspace.html");
+defaults.DefaultFileNames.Add("dashboard.html");
 defaults.DefaultFileNames.Add("index.html");
 app.UseDefaultFiles(defaults);
 app.UseStaticFiles();

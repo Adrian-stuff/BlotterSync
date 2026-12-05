@@ -247,6 +247,173 @@ public sealed class AgentHarnessTests
         Assert.Equal([1, 2], second.Steps.Select(s => s.Turn!.Value).Distinct());
         Assert.Single(await f.Store.Runs.ToListAsync());
     }
+    [Fact] public async Task Status_questions_list_matching_records_without_keyword_hits()
+    {
+        await using var f = new Fixture(); await AddOtherOfficersRecord(f);
+        f.Data.BlotterRecords.Add(new BlotterRecord { RecordId = 3, DeskOfficerId = 1, CategoryId = 1, TrackingNumber = "TEST-3", Location = "Hall", Narrative = "Keys turned in.", Status = "Resolved", IncidentDate = DateTime.UtcNow });
+        await f.Data.SaveChangesAsync();
+        var chat = await f.Harness().ChatAsync(new() { Message = "Which incidents are still pending?" }, 1, false, default);
+        Assert.Null(chat.Error);
+        var answer = chat.Messages[1];
+        Assert.Contains("1 record(s) within your access are Pending", answer.Content);
+        Assert.Equal([1], answer.Citations!.Select(c => c.RecordId)); // Not the resolved record, not officer 2's.
+        var register = await f.Tools.LookupRegisterAsync("open lost and found cases", ["Lost and Found"], 1, false, default);
+        Assert.Equal("Pending · Lost and Found", register.Filter);
+        Assert.Equal(2, register.Total); Assert.Equal(1, register.ByStatus["Resolved"]);
+    }
+    [Fact] public void Long_record_lists_pass_and_each_failure_names_its_rule()
+    {
+        var seen = Enumerable.Range(1, 30).ToDictionary(i => i, i => $"T-{i}");
+        AgentChat.ValidateReply(new ChatReply("Fifteen pending records.", Enumerable.Range(1, 15).ToArray()), seen);
+        Assert.Contains("cited 26 records", Assert.Throws<AgentValidationFailure>(() =>
+            AgentChat.ValidateReply(new ChatReply("Too many.", Enumerable.Range(1, 26).ToArray()), seen)).Message);
+        Assert.Contains("empty", Assert.Throws<AgentValidationFailure>(() =>
+            AgentChat.ValidateReply(new ChatReply(" ", []), seen)).Message);
+        Assert.Contains("99", Assert.Throws<AgentValidationFailure>(() =>
+            AgentChat.ValidateReply(new ChatReply("Unknown.", [99]), seen)).Message);
+    }
+    [Fact] public async Task Only_offered_models_can_be_chosen()
+    {
+        await using var f = new Fixture();
+        var local = f.Harness();
+        Assert.Empty(await local.ModelsAsync(default));
+        Assert.Null(await local.ResolveModelAsync("anything", default)); // Local mode ignores the choice.
+        var options = AgentModels.Merge(new(null, "Default"), [new("m-1", "M1")], ["m-2", "m-1", " "]);
+        Assert.Equal([null, "m-1", "m-2"], options.Select(o => o.Id));
+    }
+    [Fact] public async Task Codex_model_list_reads_a_large_catalog_and_survives_a_missing_cli()
+    {
+        await using var f = new Fixture();
+        Assert.Equal([null], (await f.Harness(null, Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).ModelsAsync(default)).Select(o => o.Id));
+        if (OperatingSystem.IsWindows()) return;
+        var dir = Directory.CreateTempSubdirectory("fake-codex-");
+        var catalog = Path.Combine(dir.FullName, "models.json");
+        var padding = new string('x', 250_000); // Real catalogs carry long per-model instructions.
+        await File.WriteAllTextAsync(catalog, $$"""{"models":[{"slug":"listed-1","display_name":"Listed One","visibility":"list","base_instructions":"{{padding}}"},{"slug":"hidden-1","visibility":"hide"}]}""");
+        var script = Path.Combine(dir.FullName, "codex");
+        await File.WriteAllTextAsync(script, $"#!/bin/sh\ncat '{catalog}'\n");
+        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var models = await f.Harness(null, script).ModelsAsync(default);
+        Assert.Equal([null, "listed-1"], models.Select(o => o.Id));
+        Assert.Equal("Listed One", models[1].Label);
+        dir.Delete(true);
+    }
+    [Fact] public void Codex_events_become_live_steps_and_the_reply_is_kept()
+    {
+        var live = new List<AgentStep>();
+        var trace = new AgentTrace(live.Add);
+        var events = new CodexEvents(trace);
+        foreach (var line in new[] {
+            """{"type":"thread.started","thread_id":"t"}""",
+            """{"type":"turn.started"}""",
+            """{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Skill descriptions were shortened."}}""",
+            """{"type":"item.completed","item":{"id":"item_1","type":"reasoning","text":"**Filtering pending records** from the register."}}""",
+            """{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"{\"answer\":\"A, C\",\"citedRecordIds\":[]}"}}""",
+            """{"type":"turn.completed","usage":{"input_tokens":14682,"output_tokens":17,"reasoning_output_tokens":5}}""",
+            "not json" })
+            events.Handle(line);
+        Assert.Equal(["codex_started", "codex_thinking", "codex_reply", "codex_finished"], live.Select(s => s.Tool));
+        Assert.Equal("Filtering pending records from the register.", live[1].Detail);
+        Assert.Contains("14,682 input tokens", live[3].Detail);
+        Assert.Equal("""{"answer":"A, C","citedRecordIds":[]}""", events.Answer);
+        Assert.Null(events.Failure);
+    }
+    // A fake codex CLI that answers each exec with the next scripted decision, as JSON events.
+    private static async Task<string> ScriptedCodex(params object[] decisions)
+    {
+        var dir = Directory.CreateTempSubdirectory("fake-codex-").FullName;
+        for (var i = 0; i < decisions.Length; i++)
+        {
+            var text = JsonSerializer.Serialize(decisions[i]);
+            await File.WriteAllTextAsync(Path.Combine(dir, $"step{i + 1}.jsonl"), string.Join("\n",
+                """{"type":"turn.started"}""",
+                JsonSerializer.Serialize(new { type = "item.completed", item = new { id = "item_1", type = "agent_message", text } }),
+                """{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":10}}""") + "\n");
+        }
+        var script = Path.Combine(dir, "codex");
+        await File.WriteAllTextAsync(script, $$"""
+            #!/bin/sh
+            case "$*" in
+              *"login status"*) echo "Logged in using ChatGPT"; exit 0;;
+              *"features list"*) exit 1;;
+              *" exec "*|exec*|*"exec "*) cat > /dev/null; n=$(cat '{{dir}}/count' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{{dir}}/count'; cat '{{dir}}/step'$n'.jsonl';;
+            esac
+            """.Replace("\r", ""));
+        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return script;
+    }
+    private static object Step(string note, string action, string status = "", int[]? cited = null, string answer = "", int recordId = 0)
+        => new { note, action, status, category = "", location = "", days = 0, limit = 10, query = "", recordId, answer, citedRecordIds = cited ?? [] };
+
+    [Fact] public async Task Codex_agent_decides_its_own_lookups_and_cites_only_what_it_found()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        await using var f = new Fixture(); await AddOtherOfficersRecord(f);
+        var codex = await ScriptedCodex(
+            Step("Listing pending incidents.", "list_incidents", status: "Pending"),
+            Step("Answering from the list.", "answer", cited: [1, 2], answer: "TEST-1 and TEST-2 are pending."),
+            Step("Answering with only what I listed.", "answer", cited: [1], answer: "One incident is pending: TEST-1."));
+        var steps = new List<AgentStep>();
+        var chat = await f.Harness(null, codex).ChatAsync(new() { Message = "Which incidents are still pending?" }, 1, false, default, steps.Add);
+        Assert.Null(chat.Error);
+        Assert.Equal("One incident is pending: TEST-1.", chat.Messages[1].Content);
+        Assert.Equal([1], chat.Messages[1].Citations!.Select(c => c.RecordId));
+        var tools = steps.Select(s => s.Tool).ToList();
+        Assert.Equal(["plan", "decide", "list_incidents", "decide", "check_citations", "decide", "compose_answer", "check_citations"], tools);
+        Assert.Equal("Listing pending incidents.", steps[1].Detail);
+        Assert.Contains("Listed 1 of 1 incident(s) matching Pending", steps[2].Detail); // Officer 2's pending record is out of scope.
+        Assert.Equal("retry", steps[4].Outcome);
+    }
+    [Fact] public async Task Follow_ups_reuse_earlier_lookups_and_recheck_access()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        await using var f = new Fixture();
+        var codex = await ScriptedCodex(
+            Step("Listing pending incidents.", "list_incidents", status: "Pending"),
+            Step("Answering.", "answer", cited: [1], answer: "TEST-1 is pending."),
+            Step("Using the incident found earlier.", "answer", cited: [1], answer: "TEST-1 is at Malanday hall."),
+            Step("Using the incident found earlier.", "answer", cited: [1], answer: "TEST-1 again."),
+            Step("Using the incident found earlier.", "answer", cited: [1], answer: "TEST-1 again."));
+        var harness = f.Harness(null, codex);
+        var first = await harness.ChatAsync(new() { Message = "Which incidents are pending?" }, 1, false, default);
+        Assert.Null(first.Error);
+
+        var steps = new List<AgentStep>();
+        var second = await harness.ChatAsync(new() { ConversationId = first.Id, Message = "Where did the first one happen?" }, 1, false, default, steps.Add);
+        Assert.Null(second.Error);
+        Assert.Equal([1], second.Messages[3].Citations!.Select(c => c.RecordId)); // Cited from memory, no new lookup.
+        Assert.Contains(steps, s => s.Tool == "recall" && s.Detail.StartsWith("Recalled 1 record(s) and 1 lookup(s)"));
+        Assert.DoesNotContain(steps, s => s.Tool == "list_incidents");
+
+        // The record moves to another officer: memory no longer vouches for it.
+        await f.Data.BlotterRecords.Where(r => r.RecordId == 1).ExecuteUpdateAsync(set => set.SetProperty(r => r.DeskOfficerId, 2));
+        steps.Clear();
+        var third = await harness.ChatAsync(new() { ConversationId = first.Id, Message = "And now?" }, 1, false, default, steps.Add);
+        Assert.Contains("not read or retrieved", third.Error);
+        Assert.Contains(steps, s => s.Tool == "recall" && s.Detail.Contains("1 no longer available were left out"));
+    }
+    // Opt-in: runs the loop against the real Codex CLI. Set BLOTTERSYNC_REAL_CODEX to its path to run it.
+    [Fact] public async Task Real_codex_agent_answers_a_pending_question()
+    {
+        if (Environment.GetEnvironmentVariable("BLOTTERSYNC_REAL_CODEX") is not { Length: > 0 } codex) return;
+        await using var f = new Fixture(); await AddOtherOfficersRecord(f);
+        f.Data.BlotterRecords.Add(new BlotterRecord { RecordId = 3, DeskOfficerId = 1, CategoryId = 1, TrackingNumber = "TEST-3", Location = "Hall", Narrative = "Keys turned in.", Status = "Resolved", IncidentDate = DateTime.UtcNow });
+        await f.Data.SaveChangesAsync();
+        var steps = new List<AgentStep>();
+        var chat = await f.Harness(null, codex).ChatAsync(new() { Message = "Which incidents are still pending?" }, 1, false, default, steps.Add);
+        foreach (var step in steps) Console.WriteLine($"[{step.Phase}/{step.Tool}] {step.Detail} ({step.DurationMs} ms)");
+        Console.WriteLine("ANSWER: " + chat.Messages.Last().Content);
+        Assert.Null(chat.Error);
+        Assert.Contains(steps, s => s.Tool is "list_incidents" or "search_similar_incidents" or "register_overview");
+        Assert.Equal([1], chat.Messages[1].Citations!.Select(c => c.RecordId));
+
+        steps.Clear();
+        var follow = await f.Harness(null, codex).ChatAsync(new() { ConversationId = chat.Id, Message = "Where did it happen?" }, 1, false, default, steps.Add);
+        foreach (var step in steps) Console.WriteLine($"[{step.Phase}/{step.Tool}] {step.Detail} ({step.DurationMs} ms)");
+        Console.WriteLine("FOLLOW-UP: " + follow.Messages.Last().Content);
+        Assert.Null(follow.Error);
+        Assert.Contains("Malanday", follow.Messages.Last().Content);
+    }
     [Fact] public async Task Chat_reads_records_in_scope_and_cites_only_what_it_read()
     {
         await using var f = new Fixture();
@@ -283,5 +450,17 @@ public sealed class AgentHarnessTests
     private sealed class CancellingResponse : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct) => throw new OperationCanceledException();
+    }
+}
+
+public sealed class DatabaseConnectionTests
+{
+    [Theory]
+    [InlineData("postgresql://postgres.ref:p?a=s,s-w@aws-1-ap-south-1.pooler.supabase.com:5432/postgres", "postgres.ref", "p?a=s,s-w", "aws-1-ap-south-1.pooler.supabase.com", 5432, "postgres")]
+    [InlineData("postgres://user:p%40ss%3Fw@db.example.supabase.co:6543/app?sslmode=require", "user", "p@ss?w", "db.example.supabase.co", 6543, "app")]
+    [InlineData("postgresql://user:has@at#hash@host.example/db", "user", "has@at#hash", "host.example", 5432, "db")]
+    public void Postgres_urls_with_special_characters_keep_the_right_host(string url, string user, string password, string host, int port, string database)
+    {
+        Assert.Equal((user, password, host, port, database), BlotterSync.Sync.DatabaseConnection.ParsePostgresUrl(url));
     }
 }

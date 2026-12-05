@@ -23,6 +23,8 @@ public sealed class AgentRun
     public DateTime? CompletedAt { get; set; }
     /// <summary>Chat conversations only: the visible user and assistant messages.</summary>
     public string? MessagesJson { get; set; }
+    /// <summary>Lookups and records found in earlier chat turns, carried into the next turn.</summary>
+    public string? MemoryJson { get; set; }
 }
 public sealed class AgentStore(DbContextOptions<AgentStore> options) : DbContext(options)
 {
@@ -33,7 +35,8 @@ public sealed class AgentStore(DbContextOptions<AgentStore> options) : DbContext
     [
         (nameof(AgentRun.SourceNotes), "TEXT NULL"), (nameof(AgentRun.TranscriptJson), "TEXT NULL"),
         (nameof(AgentRun.Attempts), "INTEGER NOT NULL DEFAULT 0"), (nameof(AgentRun.CompletedAt), "TEXT NULL"),
-        (nameof(AgentRun.MessagesJson), "TEXT NULL")
+        (nameof(AgentRun.MessagesJson), "TEXT NULL"),
+        (nameof(AgentRun.MemoryJson), "TEXT NULL")
     ];
     public async Task InitializeAsync(CancellationToken ct = default)
     {

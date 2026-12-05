@@ -114,6 +114,7 @@ async function workspace(page, base, mobile) {
   await noHorizontalOverflow(page, "Connections");
   await page.goto(base + "/workspace.html");
   await visible(heading(page, "Incident overview"), "The restored workspace did not render.");
+  assert.equal(new URL(page.url()).pathname, "/dashboard.html", "The old workspace address did not move to the shared workspace.");
 }
 
 async function dashboard(page, base, mobile, admin) {
@@ -122,8 +123,10 @@ async function dashboard(page, base, mobile, admin) {
   await page.getByLabel("Username", { exact: true }).fill(admin.username);
   await page.getByLabel("Password", { exact: true }).fill(admin.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await visible(heading(page, "Administrator dashboard"), "Signing in from the dashboard did not return to it.");
-  await page.goto(base + "/dashboard.html");
+  await visible(heading(page, "Incident overview"), "Signing in did not open the shared workspace.");
+  const menu = page.getByRole("button", { name: "Toggle navigation" });
+  if (mobile) await menu.click();
+  await page.getByRole("button", { name: "Digital blotter", exact: true }).click();
   await visible(heading(page, "Incident management", 2), "The admin incident register did not render.");
   if (mobile) {
     const cards = page.getByRole("list", { name: "Incident records" });
@@ -134,20 +137,23 @@ async function dashboard(page, base, mobile, admin) {
   } else {
     await visible(page.getByRole("table"), "Desktop administrator records should appear in a table.");
   }
-  await noHorizontalOverflow(page, "Administrator dashboard");
+  await noHorizontalOverflow(page, "Digital blotter");
   await page.getByRole("button", { name: "Encode new blotter" }).click();
   await visible(page.getByRole("dialog", { name: "Encode digital blotter" }), "Encode dialog did not open.");
   await noHorizontalOverflow(page, "Encode dialog");
   await page.getByRole("button", { name: "Close", exact: true }).click();
+  if (mobile) await menu.click();
   await page.getByRole("button", { name: "Reports", exact: true }).click();
   await visible(page.getByRole("button", { name: "Export analytics CSV" }), "Administrator export action is missing.");
   await noHorizontalOverflow(page, "Administrator reports");
-  await page.getByRole("button", { name: "Notifications", exact: true }).click();
+  if (mobile) await menu.click();
+  await page.getByRole("button", { name: "Advisories", exact: true }).click();
   await visible(heading(page, "Safety advisories", 2), "The administrator advisory editor did not render.");
   await visible(page.getByRole("button", { name: "Save draft" }), "The advisory draft action is missing.");
   await noHorizontalOverflow(page, "Administrator advisories");
-  await page.getByRole("button", { name: "Digital blotter", exact: true }).click();
-  await visible(heading(page, "Incident management", 2), "The dashboard did not return to the register.");
+  if (mobile) await menu.click();
+  await page.getByRole("button", { name: /^Incident register\b/ }).click();
+  await visible(heading(page, "Incident register"), "The desk register did not open from the same workspace.");
 }
 
 async function kiosk(page, base) {

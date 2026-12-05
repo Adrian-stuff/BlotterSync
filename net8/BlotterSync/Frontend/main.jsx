@@ -2,11 +2,11 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { IconLibrary } from "./icons";
 import { Workspace } from "./workspace";
-import { Administrator } from "./admin";
 import { Kiosk } from "./public";
 import "./styles.css";
 
-const pages = { admin: Administrator, kiosk: Kiosk, workspace: Workspace };
+// The administrator dashboard and the officer desk are one workspace.
+const pages = { admin: Workspace, kiosk: Kiosk, workspace: Workspace };
 const Page = pages[document.body.dataset.page] || Workspace;
 createRoot(document.getElementById("app")).render(<>
   <IconLibrary />

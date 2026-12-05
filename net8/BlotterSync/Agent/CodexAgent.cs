@@ -9,15 +9,63 @@ public sealed class CodexAgent(IConfiguration config)
     public bool Enabled => string.Equals(config["AI:Provider"], "codex", StringComparison.OrdinalIgnoreCase);
     public string? Model => config["AI:CodexModel"];
 
-    public async Task<AgentResult> RunAsync(AgentEvidence evidence, AgentTrace trace, CancellationToken ct)
-        => AgentDraft.ParseDraft(await CompleteAsync(AgentDraft.Instructions, AgentDraft.SerializeEvidence(evidence), AgentDraft.Schema, trace, ct),
-            Model ?? "Codex", trace);
+    public async Task<AgentResult> RunAsync(AgentEvidence evidence, AgentTrace trace, CancellationToken ct, string? model = null)
+        => AgentDraft.ParseDraft(await CompleteAsync(AgentDraft.Instructions, AgentDraft.SerializeEvidence(evidence), AgentDraft.Schema, model ?? Model, trace, ct),
+            model ?? Model ?? "Codex", trace);
 
-    public async Task<ChatReply> ChatAsync(string evidence, AgentTrace trace, CancellationToken ct)
-        => AgentChat.ParseReply(await CompleteAsync(AgentChat.Instructions, evidence, AgentChat.Schema, trace, ct), Model ?? "Codex", trace);
+    public async Task<ChatReply> ChatAsync(string evidence, AgentTrace trace, CancellationToken ct, string? model = null)
+        => AgentChat.ParseReply(await CompleteAsync(AgentChat.Instructions, evidence, AgentChat.Schema, model ?? Model, trace, ct), model ?? Model ?? "Codex", trace);
+
+    /// <summary>One step of the chat agent loop: Codex returns its next action as JSON. Only reasoning summaries are narrated.</summary>
+    public async Task<(string Json, long InputTokens, long OutputTokens)> DecideAsync(string instructions, string evidence,
+        System.Text.Json.JsonElement schema, AgentTrace trace, CancellationToken ct, string? model = null)
+    {
+        var events = new CodexEvents(trace, narrate: false);
+        var json = await CompleteAsync(instructions, evidence, schema, model ?? Model, trace, ct, events);
+        trace.Log("assistant", model ?? Model ?? "Codex", json);
+        return (json, events.InputTokens, events.OutputTokens);
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, AgentModelOption[]> ModelCache = new();
+
+    /// <summary>
+    /// Models the officer may pick: the Codex default, the models this Codex installation lists for selection,
+    /// and any extra ids in AI:Models. The list is read once per Codex executable.
+    /// </summary>
+    public async Task<IReadOnlyList<AgentModelOption>> ModelsAsync(CancellationToken ct)
+    {
+        var executable = config["AI:CodexExecutable"] ?? "codex";
+        if (!ModelCache.TryGetValue(executable, out var catalog))
+        {
+            catalog = [];
+            var directory = Directory.CreateTempSubdirectory("blottersync-codex-");
+            try
+            {
+                // The catalog carries each model's full instructions (about 200 KB), so it gets a larger read limit.
+                var listing = await InvokeAsync(directory.FullName, ["debug", "models"], null, ct, outputLimit: 4_000_000);
+                if (listing.ExitCode == 0)
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(listing.Output);
+                    catalog = doc.RootElement.GetProperty("models").EnumerateArray()
+                        .Where(m => m.TryGetProperty("visibility", out var v) && v.GetString() == "list" && m.TryGetProperty("slug", out _))
+                        .Select(m => new AgentModelOption(m.GetProperty("slug").GetString()!,
+                            m.TryGetProperty("display_name", out var name) ? name.GetString() ?? m.GetProperty("slug").GetString()! : m.GetProperty("slug").GetString()!,
+                            m.TryGetProperty("description", out var d) ? d.GetString() : null))
+                        .ToArray();
+                    ModelCache[executable] = catalog;
+                }
+            }
+            // Without a catalog the officer can still use the default model and any AI:Models entries.
+            catch (Exception ex) when (ex is AgentFailure or System.Text.Json.JsonException or KeyNotFoundException
+                or InvalidOperationException or Win32Exception or IOException) { }
+            finally { try { directory.Delete(true); } catch (IOException) { } }
+        }
+        return AgentModels.Merge(new AgentModelOption(null, Model is null ? "Codex default" : $"Default ({Model})"),
+            catalog, config.GetSection("AI:Models").Get<string[]>());
+    }
 
     private async Task<string> CompleteAsync(string instructions, string serialized, System.Text.Json.JsonElement schemaJson,
-        AgentTrace trace, CancellationToken ct)
+        string? model, AgentTrace trace, CancellationToken ct, CodexEvents? events = null)
     {
         var directory = Directory.CreateTempSubdirectory("blottersync-codex-");
         try
@@ -35,30 +83,31 @@ public sealed class CodexAgent(IConfiguration config)
                 "--sandbox", "read-only", "--color", "never", "--output-schema", schema,
                 "-c", "approval_policy=never", "-c", "model_provider=openai", "-c", "project_doc_max_bytes=0",
                 "-c", "model_reasoning_effort=low", "-c", "web_search=disabled", "-c", "history.persistence=none",
-                "-c", "hide_agent_reasoning=true"
+                "-c", "hide_agent_reasoning=false", "-c", "model_reasoning_summary=auto", "--json"
             };
             // Codex versions add and remove feature flags; an unknown flag makes codex exec fail.
             // Pass only the flags this installation reports, and fall back to the full list if it cannot say.
             var available = await FeaturesAsync(directory.FullName, ct);
             foreach (var feature in DisabledFeatures.Where(f => available is null || available.Contains(f))) args.AddRange(["--disable", feature]);
             foreach (var feature in EnabledFeatures.Where(f => available is null || available.Contains(f))) args.AddRange(["--enable", feature]);
-            if (!string.IsNullOrWhiteSpace(Model)) args.AddRange(["--model", Model]);
+            if (!string.IsNullOrWhiteSpace(model)) args.AddRange(["--model", model]);
             args.Add("-");
 
             var prompt = $"""
                 {instructions}
-                All evidence is included below. Produce the answer directly from it. Do not use tools.
+                Everything you need is in the JSON below. Do not run commands or use built-in tools; reply only with the JSON the schema asks for.
 
                 Evidence as JSON:
                 {serialized}
                 """;
             trace.Log("user", "evidence", serialized);
             trace.Begin();
-            var reply = await InvokeAsync(directory.FullName, args, prompt, ct);
-            if (reply.ExitCode != 0)
+            // codex exec --json prints one event per line; each becomes a live step so the officer can watch it work.
+            events ??= new CodexEvents(trace);
+            var reply = await InvokeAsync(directory.FullName, args, prompt, ct, outputLimit: 400_000, onLine: events.Handle);
+            if (reply.ExitCode != 0 || events.Failure is not null)
                 throw new AgentFailure("Codex could not finish. Check your ChatGPT sign-in, Codex usage limits and connection, then retry.");
-
-            return reply.Output.Trim();
+            return events.Answer?.Trim() ?? throw new AgentFailure("Codex finished without an answer. Retry the request.");
         }
         catch (Win32Exception)
         {
@@ -102,7 +151,7 @@ public sealed class CodexAgent(IConfiguration config)
     }
 
     private async Task<(int ExitCode, string Output)> InvokeAsync(string directory, IReadOnlyList<string> args,
-        string? prompt, CancellationToken ct)
+        string? prompt, CancellationToken ct, int outputLimit = 20000, Action<string>? onLine = null)
     {
         ct.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo
@@ -140,7 +189,7 @@ public sealed class CodexAgent(IConfiguration config)
             catch (InvalidOperationException) { }
             catch (Win32Exception) { }
         });
-        var output = ReadBoundedAsync(process.StandardOutput, ct);
+        var output = ReadBoundedAsync(process.StandardOutput, ct, outputLimit, onLine);
         // Login status is printed to stderr by Codex. Never surface stderr from a draft run.
         Task<string>? loginStatus = prompt is null ? ReadBoundedAsync(process.StandardError, ct) : null;
         var diagnostics = (Task?)loginStatus ?? process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
@@ -156,17 +205,30 @@ public sealed class CodexAgent(IConfiguration config)
         }
     }
 
-    private static async Task<string> ReadBoundedAsync(StreamReader stream, CancellationToken ct)
+    private static async Task<string> ReadBoundedAsync(StreamReader stream, CancellationToken ct, int limit = 20000,
+        Action<string>? onLine = null)
     {
-        const int limit = 20000;
-        var buffer = new char[4096];
         var output = new StringBuilder();
         var tooLarge = false;
-        int count;
-        while ((count = await stream.ReadAsync(buffer.AsMemory(), ct)) > 0)
+        if (onLine is not null)
         {
-            tooLarge |= output.Length + count > limit;
-            if (!tooLarge) output.Append(buffer, 0, count);
+            while (await stream.ReadLineAsync(ct) is { } line)
+            {
+                tooLarge |= output.Length + line.Length + 1 > limit;
+                if (tooLarge) continue;
+                output.Append(line).Append('\n');
+                onLine(line);
+            }
+        }
+        else
+        {
+            var buffer = new char[4096];
+            int count;
+            while ((count = await stream.ReadAsync(buffer.AsMemory(), ct)) > 0)
+            {
+                tooLarge |= output.Length + count > limit;
+                if (!tooLarge) output.Append(buffer, 0, count);
+            }
         }
         if (tooLarge) throw new AgentFailure("The Codex response exceeded the size limit.");
         return output.ToString();

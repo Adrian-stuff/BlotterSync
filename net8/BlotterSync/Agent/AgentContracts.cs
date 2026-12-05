@@ -9,6 +9,8 @@ public sealed class AgentRequest
     public string Workflow { get; set; } = "incident_summary";
     public int? RecordId { get; set; }
     [StringLength(6000)] public string Notes { get; set; } = "";
+    /// <summary>Optional model from GET /api/agent/status models; empty uses the server default.</summary>
+    [StringLength(100)] public string? Model { get; set; }
 }
 
 public sealed record AgentResult(string Title, string Summary, string SuggestedCategory,
@@ -42,8 +44,21 @@ public sealed class AgentChatRequest
     /// <summary>Optional incident the conversation is about. Only used when a conversation starts.</summary>
     public int? RecordId { get; set; }
     [Required, StringLength(2000, MinimumLength = 1)] public string Message { get; set; } = "";
+    /// <summary>Optional model from GET /api/agent/status models; empty uses the server default.</summary>
+    [StringLength(100)] public string? Model { get; set; }
 }
+/// <summary>A model the officer may pick. Id null means the provider's default.</summary>
+public sealed record AgentModelOption(string? Id, string Label, string? Description = null);
 public sealed record ChatCitation(int RecordId, string TrackingNumber);
+/// <summary>One lookup from an earlier chat turn, as the officer saw it in the process.</summary>
+public sealed record ChatLookup(int Turn, string Tool, string Detail);
+/// <summary>What a conversation carries between turns: recent lookups and the records they found, newest first.</summary>
+public sealed record ChatMemory(IReadOnlyList<ChatLookup> Lookups, IReadOnlyList<int> RecordIds)
+{
+    public const int MaxLookups = 20;
+    public const int MaxRecords = 80;
+    public static readonly ChatMemory Empty = new([], []);
+}
 public sealed record ChatMessage(string Role, string Content, DateTime At, IReadOnlyList<ChatCitation>? Citations = null);
 public sealed record ChatReply(string Answer, int[] CitedRecordIds);
 public sealed record AgentChatView(string Id, string Title, string Mode, string Status, DateTime CreatedAt,

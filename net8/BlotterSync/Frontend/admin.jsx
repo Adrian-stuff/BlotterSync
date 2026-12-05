@@ -1,56 +1,22 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { api, clearSession, request, when } from "./api";
+import { request, when } from "./api";
 import { Icon } from "./icons";
-import { Shell } from "./shell";
 import { Badge, Button, Metrics } from "./workspace-views";
 
-const sections = { records: "Digital blotter", analytics: "Spatial analytics", reports: "Reports", notices: "Notifications" };
-const signInPage = expired => "/index.html?next=dashboard" + (expired ? "&expired=1" : "");
 const initialAdvisory = { message: "", severity: "Info", expires: "" };
 
-export function Administrator() {
-  const token = localStorage.getItem("jwtToken");
-  const [data, setData] = useState(null);
-  const [sync, setSync] = useState(null);
-  const [view, setView] = useState("records");
-  const [editing, setEditing] = useState(false);
-  const [message, setMessage] = useState("");
+// The barangay administration pages, rendered inside the shared staff workspace.
+export function AdminView({ view, me, records, categories, call, guarded, encoding, setEncoding, onFiled, notify }) {
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
   const [printing, setPrinting] = useState(false);
-  const signOut = useCallback((expired = false) => {
-    clearSession();
-    location.replace(expired === true ? signInPage(true) : "/index.html");
-  }, []);
-  const call = useCallback(async (path, options) => {
-    try {
-      return await api(path, { ...options, token });
-    } catch (error) {
-      if (error.status === 401) signOut(true);
-      throw error;
-    }
-  }, [token, signOut]);
-  useEffect(() => {
-    if (!token) {
-      location.replace(signInPage(false));
-      return;
-    }
-    const controller = new AbortController();
-    const options = { signal: controller.signal };
-    Promise.all([call("/api/Auth/Me", options), call("/api/BlotterRecords", options), call("/api/Categories", options)])
-      .then(([me, records, categories]) => setData({ me, records, categories }))
-      .catch(error => { if (error.name !== "AbortError") setError(error.message); });
-    const refreshSync = () => call("/api/Sync/Status", options).then(setSync).catch(() => {});
-    refreshSync();
-    const timer = setInterval(refreshSync, 10000);
-    return () => { controller.abort(); clearInterval(timer); };
-  }, [token, call]);
+  const admin = me.role === "Admin";
   async function download() {
     setExporting(true);
     setError("");
     try {
-      const response = await request("/api/BlotterRecords/Export", { token });
+      const response = await guarded(request, "/api/BlotterRecords/Export");
       const blob = await response.blob();
       const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(response.headers.get("Content-Disposition") || "");
       const url = URL.createObjectURL(blob);
@@ -60,72 +26,59 @@ export function Administrator() {
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (error) {
-      if (error.status === 401) signOut(true);
-      else setError(error.status === 403 ? "Only administrators can export reports." : error.message);
+      setError(error.status === 403 ? "Only administrators can export reports." : error.message);
     } finally {
       setExporting(false);
     }
   }
   function printReport() {
     flushSync(() => setPrinting(true));
+    document.documentElement.classList.add("printing-report");
     window.print();
+    document.documentElement.classList.remove("printing-report");
     setPrinting(false);
   }
-  const label = sections[view];
-  return <Shell me={data?.me} sync={sync} current="admin" label={label} onSignOut={() => signOut()}>
-    <main id="main">
-      <div className="admin-ui">
-        <div className="page-heading"><div><h1>Administrator dashboard</h1>
-          <p>{data?.me ? "Signed in as " + data.me.name + " · " + data.me.role : "Manage the blotter, reports and public safety advisories."}</p></div>
-          {data && view === "records" && <Button kind="primary" icon="plus" onClick={() => setEditing(true)}>Encode new blotter</Button>}</div>
-        <nav className="segmented" aria-label="Dashboard">
-          {Object.entries(sections).map(([id, name]) => <button type="button" key={id}
-            aria-current={id === view ? "page" : undefined} onClick={() => { setView(id); setError(""); setMessage(""); }}>{name}</button>)}
-        </nav>
-        {error && <p className="error-banner" role="alert"><Icon name="alert" />{error}</p>}
-        {message && <p className="success-banner" role="status"><Icon name="check" />{message}</p>}
-        {!data && !error && <div role="status" className="panel padded"><p className="hint" style={{ margin: "0 0 12px" }}>Loading dashboard…</p><div className="loading-bar" /></div>}
-        {data && view === "records" && <>
-          <Metrics records={data.records} />
-          <section className="panel">
-            <div className="panel-heading"><div><h2>Incident management</h2><p>Every record in the barangay register, latest first.</p></div></div>
-            <AdminRecords records={data.records} />
-          </section>
-        </>}
-        {data && view === "analytics" && <section className="panel padded">
-          <h2 className="panel-title">Spatial analytics</h2>
-          <p className="hint" style={{ margin: "6px 0 20px" }}>Where and when incidents cluster, from the records in your access.</p>
-          <div className="action-tiles"><a className="action-tile" href="/staff-analytics.html"><Icon name="pin" /><strong>Incident density and peak hours</strong>
-            <small>A map of incident counts by area and a chart of the busiest hours for any date range.</small></a></div>
-        </section>}
-        {data && view === "reports" && <section className="panel padded">
-          <h2 className="panel-title">Export official documents</h2>
-          <p className="hint" style={{ margin: "6px 0 20px" }}>Printed and exported reports contain confidential incident details.</p>
-          <div className="action-tiles">
-            <button type="button" className="action-tile" onClick={printReport}><Icon name="print" /><strong>Print blotter report</strong>
-              <small>Every record with its date, location, status and narrative.</small></button>
-            {data.me.role === "Admin" && <button type="button" className="action-tile" onClick={download} disabled={exporting}
-              aria-label="Export analytics CSV"><Icon name="download" /><strong>{exporting ? "Preparing CSV…" : "Export analytics CSV"}</strong>
-              <small>A spreadsheet of all records for analysis outside BlotterSync.</small></button>}
-            {data.me.role === "Admin" && <a className="action-tile" href="/staff-analytics.html#monthly-report"><Icon name="chart" /><strong>Monthly statistics</strong>
-              <small>Choose a month and download its draft PDF report.</small></a>}
-          </div>
-        </section>}
-        {data && view === "notices" && <>
-          {data.me.role === "Admin" ? <Advisories call={call} /> : <section className="panel padded"><h2 className="panel-title">Safety advisories</h2>
-            <p className="hint">Only administrators can write advisories. <a href="/kiosk.html">View the public advisories</a></p></section>}
-        </>}
-        {editing && <EncodeDialog categories={data.categories} close={() => setEditing(false)} save={async payload => {
-          const record = await call("/api/BlotterRecords", { method: "POST", data: payload });
-          setData(previous => ({ ...previous, records: [record, ...previous.records] }));
-          setEditing(false);
-          setMessage("Blotter record " + (record.trackingNumber || "") + " filed.");
-        }} />}
-      </div>
-      {data && printing && <section className="print-report"><h1>BlotterSync incident report</h1>
-        <RecordsTable records={data.records} print /></section>}
-    </main>
-  </Shell>;
+  return <>
+    <div className="admin-ui">
+      {error && <p className="error-banner" role="alert"><Icon name="alert" />{error}</p>}
+      {view === "records" && <>
+        <Metrics records={records} />
+        <section className="panel">
+          <div className="panel-heading"><div><h2>Incident management</h2><p>Every record in the barangay register, latest first.</p></div></div>
+          <AdminRecords records={records} />
+        </section>
+      </>}
+      {view === "analytics" && <section className="panel padded">
+        <h2 className="panel-title">Incident density and peak hours</h2>
+        <p className="hint" style={{ margin: "6px 0 20px" }}>Open the map and hourly chart for any date range.</p>
+        <div className="action-tiles"><a className="action-tile" href="/staff-analytics.html"><Icon name="pin" /><strong>Incident density and peak hours</strong>
+          <small>A map of incident counts by area and a chart of the busiest hours for any date range.</small></a></div>
+      </section>}
+      {view === "reports" && <section className="panel padded">
+        <h2 className="panel-title">Export official documents</h2>
+        <p className="hint" style={{ margin: "6px 0 20px" }}>Printed and exported reports contain confidential incident details.</p>
+        <div className="action-tiles">
+          <button type="button" className="action-tile" onClick={printReport}><Icon name="print" /><strong>Print blotter report</strong>
+            <small>Every record with its date, location, status and narrative.</small></button>
+          {admin && <button type="button" className="action-tile" onClick={download} disabled={exporting}
+            aria-label="Export analytics CSV"><Icon name="download" /><strong>{exporting ? "Preparing CSV…" : "Export analytics CSV"}</strong>
+            <small>A spreadsheet of all records for analysis outside BlotterSync.</small></button>}
+          {admin && <a className="action-tile" href="/staff-analytics.html#monthly-report"><Icon name="chart" /><strong>Monthly statistics</strong>
+            <small>Choose a month and download its draft PDF report.</small></a>}
+        </div>
+      </section>}
+      {view === "notices" && (admin ? <Advisories call={call} /> : <section className="panel padded"><h2 className="panel-title">Safety advisories</h2>
+        <p className="hint">Only administrators can write advisories. <a href="/kiosk.html">View the public advisories</a></p></section>)}
+      {encoding && <EncodeDialog categories={categories} close={() => setEncoding(false)} save={async payload => {
+        const record = await call("/api/BlotterRecords", { method: "POST", data: payload });
+        onFiled(record);
+        setEncoding(false);
+        notify("Blotter record " + (record.trackingNumber || "") + " filed.");
+      }} />}
+    </div>
+    {printing && <section className="print-report"><h1>BlotterSync incident report</h1>
+      <RecordsTable records={records} print /></section>}
+  </>;
 }
 
 const fullDate = { year: "numeric", hour: "2-digit", minute: "2-digit" };

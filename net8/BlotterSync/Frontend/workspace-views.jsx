@@ -204,13 +204,27 @@ export function History({ runs, onRun, refresh, refreshing, agent, exportRuns, a
   </section>;
 }
 
-export function Connections({ sync, agent, refresh, refreshing }) {
+// One model choice for drafts and chat. An empty value is the server's default model.
+export function ModelPicker({ agent, value, onChange, disabled, id = "model-select", compact = false }) {
+  const options = agent.models || [];
+  if (options.length < 2) return null;
+  return <span className={"model-picker" + (compact ? " compact" : "")}>
+    <label htmlFor={id} className={compact ? "sr-only" : undefined}>Model</label>
+    <select id={id} value={value} disabled={disabled} onChange={e => onChange(e.target.value)}
+      title={options.find(o => (o.id || "") === value)?.description || "Model used for drafts and chat"}>
+      {options.map(o => <option key={o.id || "default"} value={o.id || ""}>{o.label}</option>)}
+    </select>
+  </span>;
+}
+
+export function Connections({ sync, agent, refresh, refreshing, model, setModel }) {
   return <section className="panel settings-body">
     <div className="connection-row"><Icon name="spark" /><div>
       <h3>{agent.mode === "codex" ? "Local Codex is configured" : agent.mode === "openai" ? "OpenAI is configured" : "Local assistance is active"}</h3>
       <p>{agent.mode === "codex" ? "Drafts use the ChatGPT sign-in of the laptop account running the server."
         : agent.mode === "openai" ? "Drafts are prepared with " + agent.model + "." : "Set up local Codex or an OpenAI API key on the server to generate drafts."}</p>
       {usesAi(agent.mode) && <p>OpenAI receives the selected incident details or intake notes and category names.</p>}
+      {setModel && <ModelPicker agent={agent} value={model} onChange={setModel} id="settings-model" />}
       <p>Every draft requires officer review. Draft requests have a {agent.timeoutSeconds}-second timeout.</p>
     </div></div>
     <div className="connection-row"><Icon name="sync" /><div>
@@ -226,7 +240,7 @@ export function Connections({ sync, agent, refresh, refreshing }) {
       <Button icon="sync" onClick={refresh} disabled={refreshing}>{refreshing ? "Refreshing…" : "Refresh connections"}</Button>
     </div></div>
     <div className="connection-row"><Icon name="shield" /><div><h3>Personal run history</h3>
-      <p>Your account can view its drafts, sources, tool activity and review decisions.</p><a href="/dashboard.html">Open the administrator dashboard</a>
+      <p>Your account can view its drafts, sources, tool activity and review decisions.</p><a href="#records">Open the digital blotter</a>
     </div></div>
   </section>;
 }
@@ -238,7 +252,7 @@ function AssistantHeading({ icon, title, detail, close, closeLabel, headingRef }
   </div>;
 }
 
-const phases = { plan: "Plan", read: "Read", retrieve: "Retrieve", generate: "Generate", validate: "Validate", step: "Step" };
+const phases = { plan: "Plan", think: "Decide", read: "Read", retrieve: "Retrieve", generate: "Generate", validate: "Validate", step: "Step" };
 
 function seconds(ms) {
   return ms == null ? "" : ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(1) + " s";

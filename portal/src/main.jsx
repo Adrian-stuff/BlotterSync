@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowUpRight, LogOut, Menu, Shield, X } from 'lucide-react';
+import { ArrowUpRight, Folder, LogOut, Menu, X } from 'lucide-react';
 import { api } from './api';
 import { Home, PublicPage } from './Public';
 import { Login, Register, Resident } from './Resident';
@@ -15,6 +15,8 @@ const navigation = [
 ];
 const pagesDemo = import.meta.env.VITE_PAGES_DEMO === 'true';
 const hostedFixtureDemo = import.meta.env.VITE_HOSTED_FIXTURE_DEMO === 'true';
+// Staff work in the shared workspace the API server hosts; the static demo keeps its sample cases.
+const staffWorkspace = pagesDemo ? '#/staff' : '/dashboard.html';
 const getRoute = () => location.hash.slice(1) || '/';
 const inArea = (route, prefix) => route === prefix || route.startsWith(prefix + '/');
 
@@ -64,13 +66,13 @@ function App() {
     <a className="skip-link" href="#main" onClick={event => { event.preventDefault(); main.current?.focus(); main.current?.scrollIntoView(); }}>Skip to content</a>
     <header className="site-header">
       <div className="wrap header-inner">
-        <a href="#/" className="brand"><span className="brand-icon"><Shield size={20} aria-hidden="true" /></span>Blotter<span>Sync</span></a>
+        <a href="#/" className="brand"><span className="brand-icon"><Folder size={16} strokeWidth={2.25} aria-hidden="true" /></span>BlotterSync</a>
         <button className="button secondary menu-button" ref={toggle} aria-controls="navigation" aria-expanded={menu}
           onClick={() => setMenu(!menu)}>{menu ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />} Menu</button>
         <nav id="navigation" aria-label="Main" data-open={menu}
           onKeyDown={event => { if (event.key === 'Escape' && menu) { setMenu(false); toggle.current?.focus(); } }}>
           {navigation.map(([path, title]) => <a key={path} className={path === '/staff' ? 'staff-link' : ''}
-            aria-current={inArea(route, path) ? 'page' : undefined} href={'#' + path} onClick={() => setMenu(false)}>{pagesDemo && path === '/staff' ? 'Sample cases' : title}
+            aria-current={inArea(route, path) ? 'page' : undefined} href={path === '/staff' ? staffWorkspace : '#' + path} onClick={() => setMenu(false)}>{pagesDemo && path === '/staff' ? 'Sample cases' : title}
             {path === '/staff' && <ArrowUpRight size={16} aria-hidden="true" />}</a>)}
           {session && <button className="text-button" onClick={signOut}><LogOut size={16} aria-hidden="true" /> Sign out</button>}
         </nav>

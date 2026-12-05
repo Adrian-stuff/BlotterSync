@@ -12,14 +12,41 @@ export const deskPages = {
   settings: ["sync", "Connections", "Workspace connections", "Database, cloud sync and draft provider status for this server."],
 };
 
+// Barangay administration lives in the same workspace as the desk, so staff never switch sites.
+export const barangayPages = {
+  records: ["shield", "Digital blotter", "Digital blotter", "Every record in the barangay register, latest first. Encode official blotters here."],
+  analytics: ["pin", "Spatial analytics", "Spatial analytics", "Where and when incidents cluster, from the records in your access."],
+  reports: ["print", "Reports", "Reports", "Print and export official documents. They contain confidential incident details."],
+  notices: ["bell", "Advisories", "Safety advisories", "Write, review and publish advisories for the community kiosk."],
+};
+
+export const allPages = { ...deskPages, ...barangayPages };
+export const workspaceHome = "/dashboard.html";
+
 const dateFormat = new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", weekday: "short", month: "short", day: "numeric" });
 
-export function Brand({ href = "/workspace.html" }) {
+export function Brand({ href = workspaceHome }) {
   return <a className="brand" href={href}><span className="brand-mark"><Icon name="folder" /></span>BlotterSync</a>;
 }
 
 function initials(name = "") {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join("").toUpperCase();
+}
+
+function NavGroup({ label, heading, pages, current, counts, go, children }) {
+  return <nav aria-label={label} className="nav-group">
+    <p className="nav-heading">{heading}</p>
+    {Object.entries(pages).map(([key, [icon, name]]) => {
+      const props = { className: "nav-button" + (key === current ? " active" : ""), "aria-current": key === current ? "page" : undefined };
+      const count = counts[key];
+      const inner = <><Icon name={icon} />{name}{count?.value > 0 && <span className={"nav-count" + (count.attention ? " attention" : "")}
+        title={count.label}>{count.value}</span>}</>;
+      return go
+        ? <button key={key} type="button" {...props} onClick={() => go(key)}>{inner}</button>
+        : <a key={key} {...props} href={workspaceHome + "#" + key}>{inner}</a>;
+    })}
+    {children}
+  </nav>;
 }
 
 // The one frame every signed-in page shares: sidebar, sticky top bar and the page body.
@@ -39,24 +66,10 @@ export function Shell({ me, sync, current, label, onNavigate, counts = {}, onSig
     <aside id="sidebar" className={"sidebar" + (menu ? " open" : "")} aria-label="Main">
       <Brand />
       <div className="barangay"><Icon name="pin" /><span>Barangay Malanday<small>{me?.role === "Admin" ? "Administrator" : "Officer workspace"}</small></span></div>
-      <nav aria-label="Workspace" className="nav-group">
-        <p className="nav-heading">Desk</p>
-        {Object.entries(deskPages).map(([key, [icon, name]]) => {
-          const props = { className: "nav-button" + (key === current ? " active" : ""), "aria-current": key === current ? "page" : undefined };
-          const count = counts[key];
-          const inner = <><Icon name={icon} />{name}{count?.value > 0 && <span className={"nav-count" + (count.attention ? " attention" : "")}
-            title={count.label}>{count.value}</span>}</>;
-          return onNavigate
-            ? <button key={key} type="button" {...props} onClick={() => go(key)}>{inner}</button>
-            : <a key={key} {...props} href={"/workspace.html#" + key}>{inner}</a>;
-        })}
-      </nav>
-      <nav aria-label="Barangay" className="nav-group">
-        <p className="nav-heading">Barangay</p>
-        <a className={"nav-button" + (current === "admin" ? " active" : "")} aria-current={current === "admin" ? "page" : undefined}
-          href="/dashboard.html"><Icon name="shield" />Administration</a>
-        <a className="nav-button" href="/kiosk.html"><Icon name="bell" />Community kiosk</a>
-      </nav>
+      <NavGroup label="Workspace" heading="Desk" pages={deskPages} current={current} counts={counts} go={onNavigate && go} />
+      <NavGroup label="Barangay" heading="Barangay" pages={barangayPages} current={current} counts={counts} go={onNavigate && go}>
+        <a className="nav-button" href="/kiosk.html"><Icon name="external" />Community kiosk</a>
+      </NavGroup>
       <div className="sidebar-bottom">
         <div className="desk-note"><Icon name="check" /><p>Drafts require review<small>Check each draft against its source before you accept it.</small></p></div>
         {me && <div className="profile"><span className="avatar" aria-hidden="true">{initials(me.name)}</span>
@@ -70,7 +83,7 @@ export function Shell({ me, sync, current, label, onNavigate, counts = {}, onSig
         <div className="breadcrumb">
           <button type="button" className="icon-button mobile-only" aria-label="Toggle navigation"
             aria-expanded={menu} aria-controls="sidebar" onClick={() => setMenu(open => !open)}><Icon name={menu ? "close" : "menu"} /></button>
-          <span className="crumb-root">{current === "admin" ? "Barangay" : "Desk"}</span><span className="slash" aria-hidden="true">/</span><strong>{label}</strong>
+          <span className="crumb-root">{Object.hasOwn(barangayPages, current) ? "Barangay" : "Desk"}</span><span className="slash" aria-hidden="true">/</span><strong>{label}</strong>
         </div>
         <div className="topbar-right"><SyncLabel sync={sync} /><span className="topbar-date">{dateFormat.format(new Date())}</span></div>
       </header>

@@ -62,6 +62,42 @@ public static class DatabaseConnection
             || conn.Contains("User Id=postgres", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Splits a postgres:// URL by hand. Dashboard connection strings often contain a raw password with
+    /// characters such as ? # / @ that System.Uri treats as delimiters, which corrupts the host.
+    /// The credentials end at the last @ before the host; percent-encoded values are decoded.
+    /// </summary>
+    public static (string Username, string Password, string Host, int Port, string Database) ParsePostgresUrl(string url)
+    {
+        var rest = url[(url.IndexOf("://", StringComparison.Ordinal) + 3)..];
+        var at = rest.LastIndexOf('@');
+        var credentials = at >= 0 ? rest[..at] : "";
+        var location = at >= 0 ? rest[(at + 1)..] : rest;
+        var query = location.IndexOf('?');
+        if (query >= 0) location = location[..query];
+        var slash = location.IndexOf('/');
+        var authority = slash >= 0 ? location[..slash] : location;
+        var database = slash >= 0 ? Uri.UnescapeDataString(location[(slash + 1)..]) : "";
+        var colon = authority.LastIndexOf(':');
+        var port = 5432;
+        var host = authority;
+        if (colon > 0 && int.TryParse(authority[(colon + 1)..], out var parsed))
+        {
+            host = authority[..colon];
+            port = parsed;
+        }
+        var separator = credentials.IndexOf(':');
+        var username = separator >= 0 ? credentials[..separator] : credentials;
+        var password = separator >= 0 ? credentials[(separator + 1)..] : "";
+        return (Decode(username), Decode(password), host, port, database);
+    }
+
+    private static string Decode(string value)
+    {
+        try { return Uri.UnescapeDataString(value); }
+        catch (UriFormatException) { return value; }
+    }
+
     public static string FormatNpgsqlConnectionString(string rawConnection)
     {
         if (string.IsNullOrWhiteSpace(rawConnection))
@@ -76,21 +112,15 @@ public static class DatabaseConnection
             if (rawConnection.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase) ||
                 rawConnection.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase))
             {
-                var uri = new Uri(rawConnection);
-                var userInfo = uri.UserInfo.Split(':');
-                var username = userInfo.Length > 0 ? Uri.UnescapeDataString(userInfo[0]) : string.Empty;
-                var password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : string.Empty;
-                var database = uri.AbsolutePath.TrimStart('/');
-
-                if (string.IsNullOrEmpty(database))
-                {
-                    database = "postgres";
-                }
+                var url = ParsePostgresUrl(rawConnection);
+                var username = url.Username;
+                var password = url.Password;
+                var database = string.IsNullOrEmpty(url.Database) ? "postgres" : url.Database;
 
                 builder = new NpgsqlConnectionStringBuilder
                 {
-                    Host = uri.Host,
-                    Port = uri.Port > 0 ? uri.Port : 5432,
+                    Host = url.Host,
+                    Port = url.Port,
                     Database = database,
                     Username = username,
                     Password = password,

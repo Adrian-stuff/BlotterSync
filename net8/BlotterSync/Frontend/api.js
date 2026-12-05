@@ -13,16 +13,18 @@ export async function request(path, { token, data, ...options } = {}) {
     ...options, headers, body: data === undefined ? undefined : JSON.stringify(data),
   });
   if (!response.ok) {
-    const text = await response.text();
-    let detail = text;
-    try {
-      const problem = JSON.parse(text);
-      detail = typeof problem === "string"
-        ? problem
-        : problem.error || problem.title || Object.values(problem.errors || {}).flat().join(" ");
-    } catch {
-      if (response.headers.get("Content-Type")?.includes("text/html")) detail = "";
+    // Show only messages the API wrote for people. Server crash pages can hold stack traces,
+    // request headers and cookies, so anything that is not JSON is replaced with a plain message.
+    let detail = "";
+    if (/json/i.test(response.headers.get("Content-Type") || "")) {
+      try {
+        const problem = await response.json();
+        detail = typeof problem === "string"
+          ? problem
+          : problem.error || problem.title || Object.values(problem.errors || {}).flat().join(" ");
+      } catch { detail = ""; }
     }
+    if (response.status >= 500) detail = "";
     throw new RequestError(
       response.status === 429 ? "Too many requests. Try again in a minute."
         : detail || `Request failed (${response.status}). Please retry.`,
@@ -37,9 +39,33 @@ export async function api(path, options) {
   return response.status === 204 ? null : response.json();
 }
 
+// Where the officer left the assistant: the open conversation and an unsent draft.
+// The page reopens it after navigating away or reloading; signing out forgets it.
+const chatKey = "blottersync.chat";
+let chatCache = null;
+
+export const chatMemory = {
+  read() {
+    if (chatCache) return chatCache;
+    try { chatCache = JSON.parse(localStorage.getItem(chatKey)) || {}; } catch { chatCache = {}; }
+    return chatCache;
+  },
+  write(patch) {
+    chatCache = { ...chatMemory.read(), ...patch };
+    // Whole conversations stay in memory only; storage keeps the id and the draft.
+    const { id, draft = "" } = chatCache;
+    try { localStorage.setItem(chatKey, JSON.stringify({ id, draft })); } catch { /* storage unavailable */ }
+  },
+  clear() {
+    chatCache = null;
+    try { localStorage.removeItem(chatKey); } catch { /* storage unavailable */ }
+  },
+};
+
 export function clearSession() {
   localStorage.removeItem("jwtToken");
   localStorage.removeItem("userRole");
+  chatMemory.clear();
 }
 
 export function usesAi(mode) {

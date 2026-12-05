@@ -22,7 +22,8 @@
 }
 
 @media print {
-  .app-shell > .sidebar, .topbar, .admin-ui, .skip-link, .toast { display: none !important; }
+  .app-shell > .sidebar, .topbar, .skip-link, .toast { display: none !important; }
+  .printing-report #main > :not(.print-report), .printing-report .workspace-footer { display: none !important; }
   .print-report { display: block; }
   .print-report .table-wrap { overflow: visible; }
   .print-report tr { break-inside: avoid; }

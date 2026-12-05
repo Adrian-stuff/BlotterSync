@@ -27,6 +27,7 @@ public class CloudSyncService : BackgroundService
     // cannot collide with ids that already exist in the cloud.
     private const int OfflineIdOffset = 1_000_000;
     private const int BatchSize = 200;
+    private const int BootstrapPageSize = 1000;
     private const string BootstrappedKey = "BootstrappedAt";
     private const string IdOffsetKey = "LocalIdOffsetApplied";
 
@@ -176,19 +177,43 @@ public class CloudSyncService : BackgroundService
         where T : class
     {
         var keyName = KeyName(local, typeof(T));
-        var remoteRows = await cloud.Set<T>().AsNoTracking().ToListAsync(cancellationToken);
         var localRows = (await local.Set<T>().ToListAsync(cancellationToken))
             .ToDictionary(row => KeyOf(local, row, keyName));
 
-        foreach (var remote in remoteRows)
+        // Download in key-ordered pages: on a slow link one query for a whole table can outlast the
+        // command timeout and restart forever. Each page is a short query, and progress is logged.
+        var last = int.MinValue;
+        var total = 0;
+        while (true)
         {
-            if (localRows.TryGetValue(KeyOf(cloud, remote, keyName), out var existing))
+            var after = last;
+            var page = await cloud.Set<T>().AsNoTracking()
+                .Where(row => EF.Property<int>(row, keyName) > after)
+                .OrderBy(row => EF.Property<int>(row, keyName))
+                .Take(BootstrapPageSize)
+                .ToListAsync(cancellationToken);
+
+            foreach (var remote in page)
             {
-                local.Entry(existing).CurrentValues.SetValues(remote);
+                if (localRows.TryGetValue(KeyOf(cloud, remote, keyName), out var existing))
+                {
+                    local.Entry(existing).CurrentValues.SetValues(remote);
+                }
+                else
+                {
+                    local.Add(remote);
+                }
             }
-            else
+
+            total += page.Count;
+            if (page.Count > 0)
             {
-                local.Add(remote);
+                last = KeyOf(cloud, page[^1], keyName);
+                _logger.LogInformation("Downloading {Table} from Supabase: {Count} rows so far.", typeof(T).Name, total);
+            }
+            if (page.Count < BootstrapPageSize)
+            {
+                break;
             }
         }
     }

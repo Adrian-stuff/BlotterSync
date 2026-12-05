@@ -9,6 +9,10 @@ public sealed class OpenAiAgent(HttpClient http, IConfiguration config)
     public bool Enabled => !string.IsNullOrWhiteSpace(config["AI:ApiKey"] ?? Environment.GetEnvironmentVariable("OPENAI_API_KEY"));
     public string Model => config["AI:Model"] ?? "gpt-5.4-mini";
 
+    /// <summary>The configured default plus any extra ids in AI:Models.</summary>
+    public IReadOnlyList<AgentModelOption> Models()
+        => AgentModels.Merge(new AgentModelOption(null, $"Default ({Model})"), [], config.GetSection("AI:Models").Get<string[]>());
+
     private static readonly object[] ToolDefinitions = [
         new { type = "function", name = "read_incident", description = "Read the incident selected by the officer. No other record is accessible in this task.", strict = true,
             parameters = new { type = "object", properties = new { recordId = new { type = "integer" } }, required = new[] { "recordId" }, additionalProperties = false } },
@@ -23,42 +27,46 @@ public sealed class OpenAiAgent(HttpClient http, IConfiguration config)
             parameters = new { type = "object", properties = new { recordId = new { type = "integer" } }, required = new[] { "recordId" }, additionalProperties = false } },
         new { type = "function", name = "search_similar_incidents", description = "Keyword search over records within the officer's access. Returns recordId, tracking number, category, status, score and a short excerpt.", strict = true,
             parameters = new { type = "object", properties = new { query = new { type = "string" } }, required = new[] { "query" }, additionalProperties = false } },
-        new { type = "function", name = "list_incidents", description = "List recent incidents and the total count, filtered by exact status (Pending, Ongoing, Resolved, Dismissed) and exact category name. Use an empty string for no filter. limit is 1-20.", strict = true,
-            parameters = new { type = "object", properties = new { status = new { type = "string" }, category = new { type = "string" }, limit = new { type = "integer" } }, required = new[] { "status", "category", "limit" }, additionalProperties = false } },
+        new { type = "function", name = "list_incidents", description = "List the newest incidents and the total count, filtered by exact status (Pending, Ongoing, Resolved, Dismissed), exact category name, location text (street, purok or place) and days (only the last N days). Use \"\" or 0 for no filter. limit is 1-20.", strict = true,
+            parameters = new { type = "object", properties = new { status = new { type = "string" }, category = new { type = "string" }, location = new { type = "string" }, days = new { type = "integer" }, limit = new { type = "integer" } }, required = new[] { "status", "category", "location", "days", "limit" }, additionalProperties = false } },
+        new { type = "function", name = "register_overview", description = "Totals by status and by category for every record in the officer's access.", strict = true,
+            parameters = new { type = "object", properties = new { }, required = Array.Empty<string>(), additionalProperties = false } },
         new { type = "function", name = "list_categories", description = "Read the permitted category names.", strict = true,
             parameters = new { type = "object", properties = new { }, required = Array.Empty<string>(), additionalProperties = false } }
     ];
 
     public async Task<AgentResult> RunAsync(AgentEvidence evidence, AgentTools tools, int officerId, bool isAdmin,
-        AgentTrace trace, CancellationToken ct)
+        AgentTrace trace, CancellationToken ct, string? model = null)
     {
         var prompt = AgentDraft.SerializeEvidence(evidence);
         var text = await CompleteAsync(AgentDraft.Instructions, prompt, "incident_draft", AgentDraft.Schema, ToolDefinitions,
-            (name, args) => tools.ExecuteAsync(name, args, officerId, isAdmin, evidence.Request.RecordId, trace, ct), trace, ct);
-        return AgentDraft.ParseDraft(text, Model, trace);
+            (name, args) => tools.ExecuteAsync(name, args, officerId, isAdmin, evidence.Request.RecordId, trace, ct), model ?? Model, trace, ct);
+        return AgentDraft.ParseDraft(text, model ?? Model, trace);
     }
 
     public async Task<ChatReply> ChatAsync(string prompt, AgentTools tools, int officerId, bool isAdmin,
-        AgentTrace trace, CancellationToken ct)
+        AgentTrace trace, CancellationToken ct, string? model = null)
     {
         var text = await CompleteAsync(AgentChat.Instructions, prompt, "chat_reply", AgentChat.Schema, ChatToolDefinitions,
-            (name, args) => tools.ExecuteAsync(name, args, officerId, isAdmin, null, trace, ct, anyRecordInScope: true), trace, ct);
-        return AgentChat.ParseReply(text, Model, trace);
+            (name, args) => tools.ExecuteAsync(name, args, officerId, isAdmin, null, trace, ct, anyRecordInScope: true), model ?? Model, trace, ct,
+            maxTurns: AgentChatLoop.MaxToolCalls + 2);
+        return AgentChat.ParseReply(text, model ?? Model, trace);
     }
 
     private async Task<string?> CompleteAsync(string instructions, string prompt, string schemaName, JsonElement schema,
-        object[] toolDefinitions, Func<string, string, Task<string>> execute, AgentTrace trace, CancellationToken ct)
+        object[] toolDefinitions, Func<string, string, Task<string>> execute, string model, AgentTrace trace, CancellationToken ct,
+        int maxTurns = 4)
     {
         trace.Log("user", "evidence", prompt);
         var input = new List<object> { new { role = "user", content = prompt } };
         var toolCalls = 0;
-        for (var turn = 0; turn < 4; turn++)
+        for (var turn = 0; turn < maxTurns; turn++)
         {
             trace.Begin();
             using var message = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/responses");
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config["AI:ApiKey"] ?? Environment.GetEnvironmentVariable("OPENAI_API_KEY"));
             message.Content = JsonContent.Create(new {
-                model = Model, store = false, instructions, input,
+                model, store = false, instructions, input,
                 include = new[] { "reasoning.encrypted_content" },
                 tools = toolDefinitions, parallel_tool_calls = false, max_output_tokens = 1800,
                 text = new { format = new { type = "json_schema", name = schemaName, strict = true, schema } }

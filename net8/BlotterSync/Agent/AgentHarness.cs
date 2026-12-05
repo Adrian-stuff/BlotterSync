@@ -40,7 +40,8 @@ public sealed partial class AgentHarness(AgentStore store, AgentTools tools, Ope
         {
             entered = await Slots.WaitAsync(TimeSpan.FromSeconds(2), timeout.Token);
             if (!entered) throw new AgentFailure("The assistant is busy. Try again in a moment.");
-            trace.Step("plan", "plan", Plan(request, run.Mode));
+            var chosen = await ResolveModelAsync(request.Model, timeout.Token);
+            trace.Step("plan", "plan", Plan(request, run.Mode, chosen));
             trace.Log("system", $"instructions@{AgentDraft.Version}", run.Mode == "local"
                 ? "Local extraction: no model is called. Retrieval and validation still run." : AgentDraft.Instructions);
 
@@ -73,8 +74,8 @@ public sealed partial class AgentHarness(AgentStore store, AgentTools tools, Ope
                 trace.Begin();
                 var draft = run.Mode switch
                 {
-                    "codex" => await codex.RunAsync(evidence, trace, timeout.Token),
-                    "openai" => await model.RunAsync(evidence, tools, officerId, isAdmin, trace, timeout.Token),
+                    "codex" => await codex.RunAsync(evidence, trace, timeout.Token, chosen),
+                    "openai" => await model.RunAsync(evidence, tools, officerId, isAdmin, trace, timeout.Token, chosen),
                     _ => LocalDraft(request, source, references, categories, trace)
                 };
                 trace.Begin();
@@ -127,9 +128,9 @@ public sealed partial class AgentHarness(AgentStore store, AgentTools tools, Ope
         return View(run);
     }
 
-    private string Plan(AgentRequest request, string mode)
+    private string Plan(AgentRequest request, string mode, string? chosen)
     {
-        var generator = mode switch { "codex" => "draft with local Codex", "openai" => $"draft with {model.Model} (may call read-only tools)", _ => "extract a draft locally without a model" };
+        var generator = mode switch { "codex" => $"draft with local Codex ({chosen ?? codex.Model ?? "default model"})", "openai" => $"draft with {chosen ?? model.Model} (may call read-only tools)", _ => "extract a draft locally without a model" };
         var source = request.Workflow == "incident_summary" ? "read the selected incident" : "read the intake notes";
         var retrieve = RetrievalLimit == 0 ? "skip retrieval" : $"retrieve up to {RetrievalLimit} related records";
         var repair = mode == "local" ? "validate" : "validate and repair once if needed";
