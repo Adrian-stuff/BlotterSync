@@ -1,28 +1,28 @@
 @layer theme, base, components, utilities;
+@import "@fontsource-variable/geist/wght.css" layer(base);
+@import "@fontsource-variable/geist-mono/wght.css" layer(base);
 @import "tailwindcss/theme.css" layer(theme);
 @import "../wwwroot/workspace.css" layer(components);
 @import "tailwindcss/utilities.css" layer(utilities);
 @source "./";
 
 @theme {
-  --color-desk-ink: #1e293b;
-  --color-desk-muted: #58677c;
-  --color-desk-line: #e1e7ef;
-  --color-desk-blue: #2559ce;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", monospace;
+  --color-desk-ink: #16181d;
+  --color-desk-muted: #5c6370;
+  --color-desk-line: #e4e4e0;
+  --color-desk-blue: #1a4be0;
 }
 
 @layer components {
-  .standalone-page { @apply mx-auto w-full max-w-6xl px-4 py-7 sm:px-7 sm:py-10; }
-  .standalone-panel { @apply rounded-xl border border-desk-line bg-white p-5 sm:p-6; }
-  .standalone-title { @apply m-0 text-2xl font-bold tracking-tight text-desk-ink sm:text-3xl; }
-  .standalone-field { @apply grid gap-1.5 text-sm font-semibold; }
-  .standalone-field :is(input, textarea, select) { @apply box-border min-h-11 w-full rounded-lg border border-desk-line bg-white px-3 py-2 text-base font-normal text-desk-ink; }
+  .standalone-field { @apply grid gap-1.5 text-sm font-medium; }
   .skip-link { @apply sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-white focus:p-3; }
   .print-report { display: none; }
 }
 
 @media print {
-  .admin-ui, .skip-link { display: none !important; }
+  .app-shell > .sidebar, .topbar, .admin-ui, .skip-link, .toast { display: none !important; }
   .print-report { display: block; }
   .print-report .table-wrap { overflow: visible; }
   .print-report tr { break-inside: avoid; }

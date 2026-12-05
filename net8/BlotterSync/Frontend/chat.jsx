@@ -5,10 +5,29 @@ import { Button, Timeline } from "./workspace-views";
 
 const time = { hour: "2-digit", minute: "2-digit" };
 
+// The composer grows with its text up to its max height.
+function grow(field) {
+  field.style.height = "auto";
+  field.style.height = Math.min(field.scrollHeight, 200) + "px";
+}
+
 function suggestions(record) {
   return record
     ? ["Summarize this incident in three lines.", "What details still need verification?", "Are there similar incidents in my register?"]
     : ["Which incidents are still pending?", "Find incidents similar to a missing bicycle.", "Which categories can I use for noise complaints?"];
+}
+
+const workingText = {
+  plan: "Planning…", read: "Reading the incident…", retrieve: "Searching your records…",
+  generate: "Writing the answer…", validate: "Checking citations…",
+};
+
+// The bubble only says what the assistant is doing; step results belong in the process panel.
+function workingLabel(steps) {
+  const last = steps.at(-1);
+  if (!last) return "Starting…";
+  if (last.phase === "retrieve" && last.tool === "lookup_register") return "Writing the answer…";
+  return workingText[last.phase] || "Working…";
 }
 
 function Message({ message, records, openRecord }) {
@@ -50,6 +69,7 @@ export function ChatPage({ call, streamChat, exportRun, records, context, clearC
     return () => { controller.abort(); request.current?.abort(); };
   }, [loadChats]);
   useEffect(() => { setBusy(sending); }, [sending, setBusy]);
+  useEffect(() => { if (input.current) grow(input.current); }, [text]);
   useEffect(() => {
     const node = thread.current;
     if (node) node.scrollTop = node.scrollHeight;
@@ -109,7 +129,7 @@ export function ChatPage({ call, streamChat, exportRun, records, context, clearC
   const steps = sending ? liveSteps : (chat?.steps || []).filter(step => allTurns || (step.turn || 0) === turns);
   const messages = chat?.messages || [];
 
-  return <div className="workspace-grid">
+  return <div className="workspace-grid chat-layout">
     <section className="panel chat-panel min-w-0" aria-label="Conversation">
       <div className="chat-toolbar">
         <label className="sr-only" htmlFor="chat-select">Conversation</label>
@@ -137,21 +157,23 @@ export function ChatPage({ call, streamChat, exportRun, records, context, clearC
           {sending && <>
             <Message message={{ role: "user", content: pending, at: new Date().toISOString() }} records={records} openRecord={openRecord} />
             <li className="chat-message from-assistant" role="status"><span className="chat-author">Assistant</span>
-              <div className="chat-bubble typing">{liveSteps.at(-1)?.detail || "Starting…"}</div></li>
+              <div className="chat-bubble typing">{workingLabel(liveSteps)}</div></li>
           </>}
         </ol>}
         {(error || (!sending && chat?.error)) && <p className="error chat-error" role="alert">{error || chat.error}</p>}
       </div>
       <form className="chat-composer" onSubmit={e => { e.preventDefault(); send(); }}>
         <label className="sr-only" htmlFor="chat-input">Message</label>
-        <textarea id="chat-input" ref={input} rows={2} maxLength={2000} value={text} disabled={sending}
+        <div className="composer-box">
+        <textarea id="chat-input" ref={input} rows={1} maxLength={2000} value={text} disabled={sending}
           placeholder={contextRecord ? "Ask about " + contextRecord.trackingNumber + "…" : "Ask about your incident records…"}
           onChange={e => setText(e.target.value)}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
         {sending ? <Button onClick={() => request.current?.abort()}>Stop</Button>
-          : <Button type="submit" kind="primary" icon="chevron" disabled={!text.trim()}>Send</Button>}
+          : <Button type="submit" kind="primary" icon="send" disabled={!text.trim()}>Send</Button>}
+        </div>
+        <p className="chat-footnote">Answers can be wrong, so check the cited records. The assistant cannot change records. <span className="hidden sm:inline"><kbd>Enter</kbd> sends, <kbd>Shift</kbd> <kbd>Enter</kbd> adds a line.</span></p>
       </form>
-      <p className="chat-footnote">Answers can be wrong. Check cited records before acting. The assistant cannot change records. Enter sends · Shift+Enter adds a line.</p>
     </section>
     <aside className="panel assistant-panel" aria-label="Agent process">
       <div className="assistant-top"><span className="assistant-symbol"><Icon name="spark" /></span>
@@ -161,7 +183,7 @@ export function ChatPage({ call, streamChat, exportRun, records, context, clearC
         : <p className="assistant-note">Each answer shows its plan, retrieved records, tool calls and citation checks here.</p>}
       {!sending && chat && <div className="button-row trace-export">
         {turns > 1 && <Button kind="quiet" onClick={() => setAllTurns(value => !value)}>{allTurns ? "Latest turn only" : "Show all " + turns + " turns"}</Button>}
-        <Button kind="quiet" icon="file" onClick={() => exportRun(chat.id)}>Download log</Button>
+        <Button kind="quiet" icon="download" onClick={() => exportRun(chat.id)}>Download log</Button>
       </div>}
     </aside>
   </div>;

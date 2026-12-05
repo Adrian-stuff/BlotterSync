@@ -122,7 +122,7 @@ async function dashboard(page, base, mobile, admin) {
   await page.getByLabel("Username", { exact: true }).fill(admin.username);
   await page.getByLabel("Password", { exact: true }).fill(admin.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await visible(heading(page, "Incident overview"), "The administrator could not sign in.");
+  await visible(heading(page, "Administrator dashboard"), "Signing in from the dashboard did not return to it.");
   await page.goto(base + "/dashboard.html");
   await visible(heading(page, "Incident management", 2), "The admin incident register did not render.");
   if (mobile) {

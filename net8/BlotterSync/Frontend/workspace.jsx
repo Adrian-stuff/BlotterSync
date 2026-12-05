@@ -2,27 +2,31 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api, clearSession, download, stream } from "./api";
 import { Icon } from "./icons";
 import { ChatPage } from "./chat";
-import { Assistant, Button, Connections, History, Intake, Metrics, QueueSummary, Register, SyncLabel } from "./workspace-views";
+import { Brand, Shell, deskPages } from "./shell";
+import { Assistant, Button, Connections, History, Intake, Metrics, QueueSummary, Register } from "./workspace-views";
 
-const pages = {
-  overview: ["grid", "Overview", "Incident overview", "Recent records, open cases, and drafts awaiting review."],
-  incidents: ["folder", "Incident register", "Incident register", "Search and review the records available to your account."],
-  intake: ["spark", "Intake assistant", "Prepare an intake", "Turn the initial account into a draft you can verify and file."],
-  chat: ["chat", "Ask the assistant", "Ask the assistant", "Chat about your records. Answers show their process and cite the records they rely on."],
-  history: ["history", "Agent history", "Agent history", "Review your drafts, sources, and previous decisions."],
-  settings: ["sync", "Connections", "Workspace connections", "Check your database connection and draft provider."],
-};
+export { Brand };
+
 const emptyIntake = { notes: "", category: "", date: "", location: "", narrative: "", verified: false };
-const dateFormat = new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium" });
+const narrow = () => matchMedia("(max-width: 980px)").matches;
 
-export function Brand() {
-  return <a className="brand" href="/workspace.html"><span className="brand-mark"><Icon name="folder" /></span>BlotterSync</a>;
+function pageFromHash() {
+  const key = location.hash.slice(1);
+  return Object.hasOwn(deskPages, key) ? key : "overview";
 }
+
+const preview = [
+  ["Disturbance of Peace / Noise", "M.H. del Pilar Street", "Pending"],
+  ["Lost and Found", "Barangay hall entrance", "Resolved"],
+  ["Boundary Dispute", "Purok 3", "Ongoing"],
+];
 
 function SignIn({ onSession, expired }) {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [demo, setDemo] = useState(false);
+  const [reveal, setReveal] = useState(false);
+  const next = new URLSearchParams(location.search).get("next");
   useEffect(() => {
     const request = new AbortController();
     api("/api/emergency-hotlines", { signal: request.signal }).then(directory => setDemo(directory.demo)).catch(() => {});
@@ -36,39 +40,47 @@ function SignIn({ onSession, expired }) {
       const session = await api(data ? "/api/Auth/Login" : "/api/Auth/Demo", { method: "POST", data });
       localStorage.setItem("jwtToken", session.token);
       localStorage.setItem("userRole", session.role);
-      onSession(session.token);
+      // Return to the page that asked for the sign-in.
+      if (next === "dashboard") location.replace("/dashboard.html");
+      else onSession(session.token);
     } catch (error) {
-      setMessage(error.status === 401 ? "Check your username and password and try again." : error.message);
-    } finally {
+      setMessage(error.status === 401 ? "That username and password don't match an officer account. Check both and try again." : error.message);
       setBusy(false);
     }
   }
   return <div className="auth-page">
-    <section className="auth-story">
+    <section className="auth-story" aria-label="About BlotterSync">
       <Brand />
       <div>
-        <h2 className="auth-story-title">Barangay incident workspace</h2>
-        <p>Record incidents, review drafts, and keep the barangay register current.</p>
-        <div className="auth-example"><Icon name="file" /><span>File verified incident accounts</span><Icon name="check" /></div>
-        <div className="auth-example"><Icon name="spark" /><span>Review drafts against their sources</span><Icon name="check" /></div>
+        <p className="auth-kicker">Barangay Malanday · incident register</p>
+        <h2 className="auth-story-title">The barangay blotter, kept current at the desk.</h2>
+        <p>File incident accounts, check assistant drafts against their sources, and keep every record in one register.</p>
+        <div className="auth-preview" aria-hidden="true">
+          {preview.map(([title, place, status]) => <div className="auth-preview-row" key={title}>
+            <strong>{title}</strong><span className={"badge " + status.toLowerCase()}>{status}</span>
+            <span className="tracking">{place}</span>
+          </div>)}
+        </div>
       </div>
-      <p className="auth-foot">Barangay Malanday</p>
+      <p className="auth-foot">Records stay on this server. Cloud sync runs only when the server is set up for it.</p>
     </section>
     <main id="main" className="auth-form-wrap">
       <form className="auth-form" onSubmit={event => {
         event.preventDefault();
         signIn(Object.fromEntries(new FormData(event.currentTarget)));
       }}>
-        <h1>Staff sign-in</h1><p>Sign in with your officer account.</p>
-        <label htmlFor="username">Username</label><input id="username" name="username" autoComplete="username" required maxLength={50} />
-        <label htmlFor="password">Password</label><input id="password" name="password" type="password" autoComplete="current-password" required />
+        <h1>Staff sign-in</h1><p>{next === "dashboard" ? "Sign in to open the administrator dashboard." : "Sign in with your officer account."}</p>
+        {(message || expired) && <p className="error-banner" role="alert"><Icon name="alert" />{message || "Your session has ended. Sign in to continue."}</p>}
+        <div className="form-field"><label htmlFor="username">Username</label>
+          <input id="username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={50} autoFocus /></div>
+        <div className="form-field"><label htmlFor="password">Password</label>
+          <div className="password-wrap"><input id="password" name="password" type={reveal ? "text" : "password"} autoComplete="current-password" required />
+            <button type="button" aria-pressed={reveal} aria-controls="password" onClick={() => setReveal(value => !value)}>{reveal ? "Hide" : "Show"}</button></div></div>
         <Button type="submit" kind="primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</Button>
-        {(message || expired) && <p className="error" role="alert">{message || "Your session has ended. Sign in to continue."}</p>}
         {demo && <><div className="auth-divider">Development demo</div>
           <Button onClick={() => signIn()} disabled={busy}>Explore the demo workspace</Button>
-          <small>The development demo uses synthetic records.</small></>}
-        <p className="mt-5 text-sm">Contact your administrator for a staff account.</p>
-        <a href="/kiosk.html">Open the community kiosk</a>
+          <small>Uses synthetic records only.</small></>}
+        <div className="auth-links"><span>No account? Ask your administrator.</span><a href="/kiosk.html">Open the community kiosk</a></div>
       </form>
     </main>
   </div>;
@@ -76,7 +88,7 @@ function SignIn({ onSession, expired }) {
 
 export function Workspace() {
   const [token, setToken] = useState(() => localStorage.getItem("jwtToken"));
-  const [expired, setExpired] = useState(false);
+  const [expired, setExpired] = useState(() => new URLSearchParams(location.search).has("expired"));
   const endSession = useCallback((expired = false) => {
     clearSession();
     setExpired(expired);
@@ -89,8 +101,8 @@ export function Workspace() {
 function Desk({ token, endSession }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  const [page, setPage] = useState("overview");
-  const [menu, setMenu] = useState(false);
+  const [page, setPage] = useState(pageFromHash);
+  const [registerStatus, setRegisterStatus] = useState("all");
   const [toast, setToast] = useState("");
   const [selected, setSelected] = useState(null);
   const [run, setRun] = useState(null);
@@ -103,8 +115,8 @@ function Desk({ token, endSession }) {
   const [intake, setIntake] = useState(emptyIntake);
   const [filing, setFiling] = useState(false);
   const [fileError, setFileError] = useState("");
+  const [draftUsed, setDraftUsed] = useState(false);
   const pending = useRef(null);
-  const assistant = useRef(null);
   const call = useCallback(async (path, options) => {
     try {
       return await api(path, { ...options, token });
@@ -139,14 +151,9 @@ function Desk({ token, endSession }) {
   }, [load]);
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(""), 4500);
+    const timer = setTimeout(() => setToast(""), 5000);
     return () => clearTimeout(timer);
   }, [toast]);
-  useEffect(() => {
-    const dismiss = event => { if (event.key === "Escape") setMenu(false); };
-    window.addEventListener("keydown", dismiss);
-    return () => window.removeEventListener("keydown", dismiss);
-  }, []);
   useEffect(() => {
     if (!data) return;
     const request = new AbortController();
@@ -163,30 +170,63 @@ function Desk({ token, endSession }) {
   const locked = running || reviewing || filing || chatting;
   const streamChat = useCallback(options => guarded(stream, "/api/agent/chat/stream", options), [guarded]);
   const clearChatContext = useCallback(() => setChatContext(null), []);
+  const panelOpen = page !== "chat" && page !== "settings" && Boolean(selected || run || running);
+
+  // The page lives in the address, so Back, Forward and reload keep your place.
+  function show(next) {
+    setPage(next);
+    if (pageFromHash() !== next) history.pushState(null, "", next === "overview" ? location.pathname : "#" + next);
+    window.scrollTo(0, 0);
+  }
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  useEffect(() => {
+    const sync = () => {
+      if (lockedRef.current) {
+        history.pushState(null, "", "#" + page);
+        setToast("Finish the current action before changing views.");
+        return;
+      }
+      setPage(pageFromHash());
+      setSelected(null);
+      setRun(null);
+      setError("");
+    };
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, [page]);
+  // On narrow screens the open panel is a sheet: lock the page behind it, and let Escape close it.
+  useEffect(() => {
+    document.documentElement.classList.toggle("sheet-open", panelOpen && narrow());
+    if (!panelOpen) return;
+    const close = event => { if (event.key === "Escape" && !lockedRef.current && !document.querySelector(".sidebar.open")) closePanel(); };
+    window.addEventListener("keydown", close);
+    return () => { window.removeEventListener("keydown", close); document.documentElement.classList.remove("sheet-open"); };
+  }, [panelOpen]);
+
   function focusAfterRender(id) {
     requestAnimationFrame(() => document.getElementById(id)?.focus());
   }
-  function scrollAssistant() {
-    if (matchMedia("(max-width: 980px)").matches) {
-      requestAnimationFrame(() => assistant.current?.scrollIntoView({ block: "start" }));
-    }
+  function closePanel() {
+    if (lockedRef.current) return;
+    setSelected(null);
+    setRun(null);
   }
-  function navigate(next) {
+  function navigate(next, status) {
     if (locked) {
       setToast("Finish the current action before changing views.");
       return;
     }
-    setPage(next);
+    if (next === "incidents") setRegisterStatus(status || "all");
+    show(next);
     setSelected(null);
     setRun(null);
-    setMenu(false);
     setError("");
   }
   function chooseRecord(record) {
     if (locked || !record) return;
     setSelected(record);
     setRun(null);
-    scrollAssistant();
   }
   function rememberRun(result) {
     setRun(result);
@@ -198,7 +238,7 @@ function Desk({ token, endSession }) {
     if (workflow === "incident_summary" && !record) return setToast("Select an incident from the register first.");
     if (workflow === "intake_draft" && !intake.notes.trim()) {
       focusAfterRender("intake-notes");
-      return setToast("Enter the initial account first.");
+      return setToast("Write the initial account first.");
     }
     const controller = new AbortController();
     pending.current = controller;
@@ -206,7 +246,6 @@ function Desk({ token, endSession }) {
     setRun(null);
     setLiveSteps([]);
     setRunning(true);
-    scrollAssistant();
     try {
       let result = null;
       await guarded(stream, "/api/agent/runs/stream", {
@@ -221,7 +260,7 @@ function Desk({ token, endSession }) {
       if (!result) throw new Error("The assistant stopped before returning a draft. Check Agent history for the run.");
       rememberRun(result);
     } catch (error) {
-      if (error.name === "AbortError") setToast("Request cancelled. Check Agent history for the run.");
+      if (error.name === "AbortError") setToast("Request cancelled. The run is in Agent history.");
       else setError(error.message);
     } finally {
       pending.current = null;
@@ -235,10 +274,12 @@ function Desk({ token, endSession }) {
       notes: result.sourceNotes ?? "", narrative: result.result.summary, location: result.result.location,
       category: match?.categoryId ?? "", date: keepDate ? previous.date : "", verified: false,
     }));
-    setPage("intake");
-    setRun(result);
+    show("intake");
+    // Beside the form the draft stays open for comparison; on a narrow screen it would cover the form it just filled.
+    setRun(narrow() ? null : result);
+    setDraftUsed(true);
     setFileError("");
-    focusAfterRender("incident-category");
+    focusAfterRender(match ? "incident-date" : "incident-category");
   }
   async function review(decision) {
     if (locked || !run) return;
@@ -249,7 +290,7 @@ function Desk({ token, endSession }) {
       rememberRun(result);
       if (decision === "accepted" && result.workflow === "intake_draft") {
         restore(result);
-        setToast("Draft accepted. Check the filing form before creating the incident.");
+        setToast("Draft accepted. Check the filled form, then file the incident.");
       } else setToast(decision === "accepted" ? "Brief accepted." : "Draft rejected.");
     } catch (error) {
       setError(error.message);
@@ -270,11 +311,12 @@ function Desk({ token, endSession }) {
       } });
       setData(previous => ({ ...previous, records: [filed, ...previous.records] }));
       setIntake(emptyIntake);
-      setPage("incidents");
+      setDraftUsed(false);
+      setRegisterStatus("all");
+      show("incidents");
       setRun(null);
       setSelected(filed);
       setToast("Incident " + filed.trackingNumber + " filed as Pending.");
-      scrollAssistant();
     } catch (error) {
       setFileError(error.message);
     } finally {
@@ -305,73 +347,61 @@ function Desk({ token, endSession }) {
       setRefreshing(false);
     }
   }
-  if (!data) return <main id="main" className="standalone-page">
-    <Brand /><p role={error ? "alert" : "status"}>{error || "Loading your incident workspace…"}</p>
-    {error && <div className="button-row"><Button onClick={refresh} disabled={refreshing}>Try again</Button><Button onClick={() => endSession()}>Sign out</Button></div>}
+  if (!data) return <main id="main" className="auth-form-wrap" style={{ minHeight: "100vh" }}>
+    <div className="auth-form" style={{ textAlign: "center" }}>
+      <Brand />
+      {error ? <>
+        <p className="error-banner" role="alert"><Icon name="alert" />{error}</p>
+        <div className="button-row" style={{ justifyContent: "center" }}><Button kind="primary" onClick={refresh} disabled={refreshing}>Try again</Button>
+          <Button onClick={() => endSession()}>Sign out</Button></div>
+      </> : <><p role="status" className="hint" style={{ marginTop: 24 }}>Loading your incident workspace…</p><div className="loading-bar" /></>}
+    </div>
   </main>;
   const { me, records, categories, runs, agent, sync } = data;
-  const [, label, heading, description] = pages[page];
+  const [, label, heading, description] = deskPages[page];
+  const reviewCount = runs.filter(r => r.status === "needs_review").length;
   const actions = {
-    cancel: () => pending.current?.abort(), close: () => { if (!locked) { setSelected(null); setRun(null); } },
+    cancel: () => pending.current?.abort(), close: closePanel,
     summarize: () => generate("incident_summary"), intake: () => navigate("intake"), review, select: chooseRecord,
     pick: () => { if (page !== "overview" && page !== "incidents") navigate("incidents"); focusAfterRender("record-search"); },
     retry: () => run.workflow === "incident_summary" ? generate(run.workflow, records.find(r => r.recordId === run.recordId)) : navigate("intake"),
     exportRun: format => exportRuns({ id: run.id, format }),
     chat: record => { if (!locked) { navigate("chat"); setChatContext(record); } },
-    restore: result => { restore(result); setToast("Draft restored. Verify the filing fields before creating an incident."); },
+    restore: result => { restore(result); setToast("Draft restored. Check the filing fields before creating an incident."); },
   };
-  return <div className="app-shell">
-    <aside id="sidebar" className={"sidebar" + (menu ? " open" : "")}>
-      <Brand />
-      <div className="barangay"><Icon name="pin" /><span>Barangay Malanday<small>Officer workspace</small></span></div>
-      <nav aria-label="Workspace">
-        {Object.entries(pages).map(([key, [icon, name]]) => <button key={key} type="button" onClick={() => navigate(key)}
-          className={"nav-button" + (key === page ? " active" : "")} aria-current={key === page ? "page" : undefined}>
-          <Icon name={icon} />{name}{key === "incidents" && <span className="nav-count">{records.length}</span>}
-        </button>)}
-      </nav>
-      <div className="sidebar-bottom">
-        <div className="desk-note"><Icon name="shield" /><p>Drafts require review<small>Check the source before accepting.</small></p></div>
-        <a href="/dashboard.html">Administrator dashboard</a><a href="/kiosk.html">Community kiosk</a>
-        <div className="profile"><span className="avatar">{me.name.split(/\s+/).slice(0, 2).map(part => part[0]).join("")}</span>
-          <div><strong>{me.name}</strong><small>{me.role}</small></div>
-          <button className="icon-button" type="button" aria-label="Sign out" onClick={() => endSession()}><Icon name="logout" /></button></div>
-      </div>
-    </aside>
-    <div className="main-shell">
-      <header className="topbar">
-        <div className="breadcrumb"><button type="button" className="icon-button mobile-only" aria-label="Toggle navigation"
-          aria-expanded={menu} aria-controls="sidebar" onClick={() => setMenu(open => !open)}><Icon name="menu" /></button>
-          <span>Workspace</span><span className="slash">/</span><strong>{label}</strong></div>
-        <div className="topbar-right"><SyncLabel sync={sync} /><span className="topbar-date">{dateFormat.format(new Date())}</span></div>
-      </header>
-      <main id="main">
-        {me.demo && <div className="demo-banner">Demo workspace <span>All incident records are synthetic.</span></div>}
-        {error && <div className="error-banner" role="alert">{error}</div>}
-        <div className="page-heading"><div><h1>{heading}</h1><p>{description}</p></div>
-          {page !== "intake" && <Button kind="primary" icon="plus" onClick={() => navigate("intake")}>New incident</Button>}</div>
-        {page === "overview" && <Metrics records={records} />}
-        {page === "chat" ? <ChatPage call={call} streamChat={streamChat} records={records} agent={agent}
-          context={chatContext} clearContext={clearChatContext} setBusy={setChatting}
-          exportRun={id => exportRuns({ id, format: "markdown" })}
-          openRecord={record => { setPage("incidents"); setSelected(record); setRun(null); scrollAssistant(); }} />
-        : page === "settings" ? <Connections sync={sync} agent={agent} refresh={refresh} refreshing={refreshing} /> : <div className="workspace-grid">
-          <div className="min-w-0">
-            {page === "intake" ? <Intake fields={intake} setFields={setIntake} categories={categories} model={agent.mode}
-              generate={() => generate("intake_draft")} file={fileIncident} busy={running || reviewing} message={fileError} filing={filing} />
-              : page === "history" ? <History runs={runs} refresh={refresh} refreshing={refreshing} agent={agent} exportRuns={exportRuns}
-                onRun={result => { if (!locked) { setSelected(null); setRun(result); scrollAssistant(); } }} />
-              : <Register key={page} records={records} overview={page === "overview"} category={category} onSelect={chooseRecord} onAll={() => navigate("incidents")} />}
-            {page === "overview" && <QueueSummary records={records} runs={runs} sync={sync} />}
-          </div>
-          <aside ref={assistant} className="panel assistant-panel" aria-label="Desk assistant">
-            <Assistant model={agent.mode} selected={selected} run={run} running={running} records={records} liveSteps={liveSteps}
-              reviewing={reviewing} category={category} actions={actions} />
-          </aside>
-        </div>}
-      </main>
-      <footer className="workspace-footer"><span>BlotterSync · Barangay Malanday</span></footer>
-    </div>
-    <div className="toast" role="status" hidden={!toast}>{toast}</div>
-  </div>;
+  return <Shell me={me} sync={sync} current={page} label={label} onNavigate={key => navigate(key)} onSignOut={() => endSession()}
+    counts={{ incidents: { value: records.length, label: records.length + " incidents" },
+      history: { value: reviewCount, attention: true, label: reviewCount + " drafts awaiting review" } }}>
+    <main id="main">
+      {me.demo && <div className="demo-banner">Demo workspace <span>All incident records are synthetic.</span></div>}
+      {error && <div className="error-banner" role="alert"><Icon name="alert" /><span>{error}</span></div>}
+      <div className="page-heading"><div><h1>{heading}</h1><p>{description}</p></div>
+        {page !== "intake" && <Button kind="primary" icon="plus" onClick={() => navigate("intake")}>New incident</Button>}</div>
+      {page === "overview" && <Metrics records={records} onFilter={status => navigate("incidents", status)} />}
+      {page === "chat" ? <ChatPage call={call} streamChat={streamChat} records={records} agent={agent}
+        context={chatContext} clearContext={clearChatContext} setBusy={setChatting}
+        exportRun={id => exportRuns({ id, format: "markdown" })}
+        openRecord={record => { setRegisterStatus("all"); show("incidents"); setSelected(record); setRun(null); }} />
+      : page === "settings" ? <Connections sync={sync} agent={agent} refresh={refresh} refreshing={refreshing} /> : <div className="workspace-grid">
+        <div className="min-w-0">
+          {page === "intake" ? <Intake fields={intake} setFields={setIntake} categories={categories} model={agent.mode}
+            generate={() => generate("intake_draft")} file={fileIncident} busy={running || reviewing} message={fileError} filing={filing}
+            drafted={draftUsed} />
+            : page === "history" ? <History runs={runs} refresh={refresh} refreshing={refreshing} agent={agent} exportRuns={exportRuns}
+              activeId={run?.id} onStart={() => navigate("intake")}
+              onRun={result => { if (!locked) { setSelected(null); setRun(result); } }} />
+            : <Register key={page} records={records} overview={page === "overview"} category={category} onSelect={chooseRecord}
+              selectedId={selected?.recordId} initialStatus={page === "incidents" ? registerStatus : "all"}
+              onAll={() => navigate("incidents")} onNew={() => navigate("intake")} />}
+          {page === "overview" && <QueueSummary records={records} runs={runs} sync={sync} go={navigate} />}
+        </div>
+        {panelOpen && <button type="button" className="sheet-backdrop open" aria-label="Close panel" tabIndex={-1} onClick={closePanel} />}
+        <aside className={"panel assistant-panel " + (panelOpen ? "sheet" : "idle")} aria-label="Desk assistant">
+          <Assistant model={agent.mode} selected={selected} run={run} running={running} records={records} liveSteps={liveSteps}
+            reviewing={reviewing} category={category} actions={actions} page={page} />
+        </aside>
+      </div>}
+    </main>
+    <div className="toast" role="status" hidden={!toast}><Icon name="check" />{toast}</div>
+  </Shell>;
 }
