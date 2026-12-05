@@ -5,6 +5,7 @@ import { api } from './api';
 import { Home, PublicPage } from './Public';
 import { Login, Register, Resident } from './Resident';
 import { Staff } from './Staff';
+import { PagesCases } from './PagesCases';
 import { Page } from './ui';
 import './styles.css';
 
@@ -12,6 +13,7 @@ const navigation = [
   ['/advisories', 'Advisories'], ['/hotlines', 'Emergency contacts'], ['/trends', 'Incident trends'],
   ['/resident', 'Residents'], ['/staff', 'Staff workspace'],
 ];
+const pagesDemo = import.meta.env.VITE_PAGES_DEMO === 'true';
 const getRoute = () => location.hash.slice(1) || '/';
 const inArea = (route, prefix) => route === prefix || route.startsWith(prefix + '/');
 
@@ -47,6 +49,8 @@ function App() {
   let content;
   if (route === '/') content = <Home />;
   else if (navigation.slice(0, 3).some(([path]) => route === path)) content = <PublicPage route={route} />;
+  else if (pagesDemo && inArea(route, '/staff')) content = <PagesCases />;
+  else if (pagesDemo && inArea(route, '/resident')) content = <Page label="Demo" title="Resident services" back="/"><p className="notice">Sign-in and incident submissions require the BlotterSync API.</p></Page>;
   else if (route === '/resident/register' && session?.kind !== 'resident') content = <Register />;
   else if (inArea(route, '/resident')) content = session?.kind === 'resident' ?
     <Resident key={route} route={route} session={session} /> : <Login key="resident" kind="resident" onLogin={onLogin} />;
@@ -64,12 +68,13 @@ function App() {
         <nav id="navigation" aria-label="Main" data-open={menu}
           onKeyDown={event => { if (event.key === 'Escape' && menu) { setMenu(false); toggle.current?.focus(); } }}>
           {navigation.map(([path, title]) => <a key={path} className={path === '/staff' ? 'staff-link' : ''}
-            aria-current={inArea(route, path) ? 'page' : undefined} href={'#' + path} onClick={() => setMenu(false)}>{title}
+            aria-current={inArea(route, path) ? 'page' : undefined} href={'#' + path} onClick={() => setMenu(false)}>{pagesDemo && path === '/staff' ? 'Sample cases' : title}
             {path === '/staff' && <ArrowUpRight size={16} aria-hidden="true" />}</a>)}
           {session && <button className="text-button" onClick={signOut}><LogOut size={16} aria-hidden="true" /> Sign out</button>}
         </nav>
       </div>
     </header>
+    {pagesDemo && <div className="wrap"><p className="notice">Static demo with synthetic data. Live barangay services are unavailable here.</p></div>}
     <main id="main" tabIndex={-1} ref={main}>{content}</main>
     <footer className="site-footer"><div className="wrap"><strong>BlotterSync</strong><span>Barangay Malanday</span></div></footer>
   </div>;

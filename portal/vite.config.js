@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  base: '/portal/',
+  base: process.env.BLOTTERSYNC_PORTAL_BASE ?? '/portal/',
   plugins: [tailwindcss()],
   server: { proxy: {
     '/api': process.env.BLOTTERSYNC_API ?? 'http://localhost:5180',

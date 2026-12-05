@@ -1,9 +1,17 @@
 import { useEffect, useState } from 'react';
 
+const apiOrigin = (import.meta.env.VITE_API_ORIGIN ?? '').replace(/\/+$/, '');
+
 export async function api(path, { token, body, method = 'GET', signal, blob = false } = {}) {
+  if (import.meta.env.VITE_PAGES_DEMO === 'true') {
+    if (path === 'Announcements/Published') return [];
+    if (path === 'emergency-hotlines') return { contacts: [] };
+    if (path === 'public/incident-analytics') return [];
+    throw new Error('This action requires the BlotterSync API.');
+  }
   let response;
   try {
-    response = await fetch('/api/' + path, {
+    response = await fetch(apiOrigin + '/api/' + path, {
       method, signal, cache: 'no-store',
       headers: {
         ...(token ? { Authorization: 'Bearer ' + token } : {}),
