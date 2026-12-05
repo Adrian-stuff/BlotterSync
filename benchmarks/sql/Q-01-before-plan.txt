@@ -1,0 +1,17 @@
+Sort  (cost=438.03..438.12 rows=33 width=30) (actual rows=32 loops=1)
+  Sort Key: "IncidentDate" DESC, "RecordId" DESC
+  Sort Method: quicksort  Memory: 26kB
+  Buffers: shared hit=6 read=400
+  ->  Bitmap Heap Scan on "BlotterRecords"  (cost=8.04..437.20 rows=33 width=30) (actual rows=32 loops=1)
+        Recheck Cond: ("DeskOfficerId" = 3)
+        Filter: ((("Status")::text <> 'Archived'::text) AND ("IncidentDate" >= '2025-09-01 00:00:00'::timestamp without time zone) AND ("IncidentDate" < '2025-10-01 00:00:00'::timestamp without time zone))
+        Rows Removed by Filter: 468
+        Heap Blocks: exact=398
+        Buffers: shared read=400
+        ->  Bitmap Index Scan on "IX_BlotterRecords_DeskOfficerId"  (cost=0.00..8.04 rows=500 width=0) (actual rows=500 loops=1)
+              Index Cond: ("DeskOfficerId" = 3)
+              Buffers: shared read=2
+Planning:
+  Buffers: shared hit=129 read=41
+Planning Time: 7.083 ms
+Execution Time: 1.735 ms

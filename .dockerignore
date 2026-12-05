@@ -1,0 +1,17 @@
+**
+!net8/
+!net8/BlotterSync/
+!net8/BlotterSync/**
+!portal/
+!portal/**
+portal/node_modules/
+portal/.taste-skill/
+portal/.env*
+net8/BlotterSync/**/bin
+net8/BlotterSync/**/obj
+net8/BlotterSync/**/App_Data
+net8/BlotterSync/wwwroot/portal
+net8/BlotterSync/**/.env*
+net8/BlotterSync/**/*.db*
+net8/BlotterSync/Frontend/node_modules/
+net8/BlotterSync/wwwroot/react/

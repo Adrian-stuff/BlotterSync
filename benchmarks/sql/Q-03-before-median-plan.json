@@ -1,0 +1,42 @@
+{
+  "Plan": {
+    "Node Type": "Seq Scan",
+    "Parallel Aware": false,
+    "Async Capable": false,
+    "Relation Name": "SpatialCoordinates",
+    "Alias": "SpatialCoordinates",
+    "Startup Cost": 0.0,
+    "Total Cost": 209.0,
+    "Plan Rows": 36,
+    "Plan Width": 4,
+    "Actual Rows": 36,
+    "Actual Loops": 1,
+    "Filter": "(\"Point\" && '0103000020E610000001000000050000000B24287E8C3D5E4052499D8026622D400B24287E8C3D5E40A54E401361632D40B6847CD0B33D5E40A54E401361632D40B6847CD0B33D5E4052499D8026622D400B24287E8C3D5E4052499D8026622D40'::geometry)",
+    "Rows Removed by Filter": 9964,
+    "Shared Hit Blocks": 44,
+    "Shared Read Blocks": 40,
+    "Shared Dirtied Blocks": 0,
+    "Shared Written Blocks": 0,
+    "Local Hit Blocks": 0,
+    "Local Read Blocks": 0,
+    "Local Dirtied Blocks": 0,
+    "Local Written Blocks": 0,
+    "Temp Read Blocks": 0,
+    "Temp Written Blocks": 0
+  },
+  "Planning": {
+    "Shared Hit Blocks": 0,
+    "Shared Read Blocks": 0,
+    "Shared Dirtied Blocks": 0,
+    "Shared Written Blocks": 0,
+    "Local Hit Blocks": 0,
+    "Local Read Blocks": 0,
+    "Local Dirtied Blocks": 0,
+    "Local Written Blocks": 0,
+    "Temp Read Blocks": 0,
+    "Temp Written Blocks": 0
+  },
+  "Planning Time": 0.049,
+  "Triggers": [],
+  "Execution Time": 1.341
+}

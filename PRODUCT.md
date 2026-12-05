@@ -18,7 +18,7 @@ Preserve the existing digital blotter and offline database sync while adding inc
 Extend the repository's BlotterSync name and slate/blue officer workspace. Keep existing login, dashboard and kiosk routes available. No rebrand requested.
 
 ## Evidence on Hand
-Existing source in BlotterSync/, with legacy static frontend copies in the repository root. No production incident dataset provided for this work.
+Existing source in net8/BlotterSync/, with legacy static frontend copies in the repository root. No production incident dataset provided for this work.
 
 ## Open Decisions
 Production hosting and model account credentials have not been supplied. The implementation must be locally runnable without them.

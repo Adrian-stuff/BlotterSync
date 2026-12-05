@@ -1,0 +1,15 @@
+Sort  (cost=106.98..107.06 rows=33 width=30) (actual rows=32 loops=1)
+  Sort Key: "IncidentDate" DESC, "RecordId" DESC
+  Sort Method: quicksort  Memory: 26kB
+  Buffers: shared hit=6 read=29
+  ->  Bitmap Heap Scan on "BlotterRecords"  (cost=4.71..106.14 rows=33 width=30) (actual rows=32 loops=1)
+        Recheck Cond: (("DeskOfficerId" = 3) AND ("IncidentDate" >= '2025-09-01 00:00:00'::timestamp without time zone) AND ("IncidentDate" < '2025-10-01 00:00:00'::timestamp without time zone) AND (("Status")::text <> 'Archived'::text))
+        Heap Blocks: exact=27
+        Buffers: shared read=29
+        ->  Bitmap Index Scan on benchmark_case_history  (cost=0.00..4.70 rows=33 width=0) (actual rows=32 loops=1)
+              Index Cond: (("DeskOfficerId" = 3) AND ("IncidentDate" >= '2025-09-01 00:00:00'::timestamp without time zone) AND ("IncidentDate" < '2025-10-01 00:00:00'::timestamp without time zone))
+              Buffers: shared read=2
+Planning:
+  Buffers: shared hit=145 read=49
+Planning Time: 8.123 ms
+Execution Time: 0.246 ms

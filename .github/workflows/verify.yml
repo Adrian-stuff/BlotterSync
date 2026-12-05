@@ -16,21 +16,46 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            net8/BlotterSync/Frontend/package-lock.json
+            portal/package-lock.json
       - name: Harness tests
         run: dotnet test BlotterSync.Tests/BlotterSync.Tests.csproj --configuration Release
-      - name: JavaScript syntax
-        run: node --check BlotterSync/wwwroot/workspace.js
+      - name: Verify React assets
+        run: |
+          test -s net8/BlotterSync/wwwroot/react/main.js
+          test -s net8/BlotterSync/wwwroot/react/main.css
+      - name: Desktop and mobile layout
+        shell: bash
+        working-directory: net8/BlotterSync/Frontend
+        run: |
+          npx --no-install playwright install --with-deps chromium
+          npm run check:layout | tee "$RUNNER_TEMP/blottersync-layout.log"
+          grep -E '^(PASS |[0-9]+/[0-9]+ layout checks passed)' "$RUNNER_TEMP/blottersync-layout.log" >> "$GITHUB_STEP_SUMMARY"
+      - name: Portal build
+        working-directory: portal
+        run: |
+          npm ci
+          npm run build
       - name: Demo API smoke tests
-        env:
-          AI__Provider: local
         shell: bash
         run: |
-          dotnet run --project BlotterSync/BlotterSync.csproj --configuration Release --no-build --no-launch-profile --urls http://127.0.0.1:5180 --environment Development > /tmp/blottersync-smoke.log 2>&1 &
+          smoke_dir=$(mktemp -d)
+          export Jwt__Key=$(openssl rand -base64 48)
+          export ASPNETCORE_ENVIRONMENT=Development DOTNET_ENVIRONMENT=Development
+          export ASPNETCORE_URLS=http://127.0.0.1:5180
+          export DatabaseProvider=SQLite Database__EnsureCreated=true Demo__Enabled=true
+          export AI__Provider=local AI__ApiKey=
+          export ConnectionStrings__LocalConnection="Data Source=$smoke_dir/smoke.db"
+          export ResidentIntake__DatabasePath="$smoke_dir/resident-intake.db"
+          export AdministrativeAudit__DatabasePath="$smoke_dir/administrative-audit.db"
+          dotnet run --project net8/BlotterSync/BlotterSync.csproj --configuration Release --no-build --no-launch-profile > /tmp/blottersync-smoke.log 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
           ready=false
           for attempt in {1..20}; do
-            if curl --fail --silent http://127.0.0.1:5180/workspace.html > /dev/null; then
+            if curl --fail --silent http://127.0.0.1:5180/portal/ > /dev/null; then
               ready=true
               break
             fi
@@ -40,4 +65,4 @@ jobs:
             cat /tmp/blottersync-smoke.log
             exit 1
           fi
-          python3 scripts/smoke-test.py http://127.0.0.1:5180
+          python3 scripts/smoke-test.py http://127.0.0.1:5180 "$smoke_dir/smoke.db" "$smoke_dir/resident-intake.db" "$smoke_dir/administrative-audit.db"

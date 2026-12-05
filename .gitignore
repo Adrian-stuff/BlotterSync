@@ -483,9 +483,13 @@ $RECYCLE.BIN/
 
 # BlotterSync local offline database
 App_Data/
+net8/BlotterSync/wwwroot/react/
 *.db
 *.db-shm
 *.db-wal
 
 # Local interface review captures (kept on disk for the handoff)
 .impeccable/review/
+/portal/node_modules/
+/net8/BlotterSync/wwwroot/portal/
+/.taste-skill/

@@ -1,3 +1,3 @@
 <Solution>
-  <Project Path="BlotterSync/BlotterSync.csproj" />
+  <Project Path="net8/BlotterSync/BlotterSync.csproj" />
 </Solution>
