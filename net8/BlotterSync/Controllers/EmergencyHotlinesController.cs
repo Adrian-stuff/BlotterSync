@@ -59,15 +59,17 @@ public sealed class EmergencyHotlinesController : ControllerBase
 
             var sortOrder = int.TryParse(entry["SortOrder"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var order)
                 ? order : 0;
-            yield return Contact(agency, category, availability, phoneNumber, sortOrder);
+            var sourceUrl = Uri.TryCreate(entry["SourceUrl"], UriKind.Absolute, out var source)
+                && source.Scheme == Uri.UriSchemeHttps ? source.AbsoluteUri : null;
+            yield return Contact(agency, category, availability, phoneNumber, sortOrder, sourceUrl);
         }
     }
 
-    private static HotlineContact Contact(string agency, string category, string availability, string phoneNumber, int sortOrder) =>
-        new(sortOrder, new HotlineEntryDTO(agency, category, availability, phoneNumber, $"tel:{phoneNumber}"));
+    private static HotlineContact Contact(string agency, string category, string availability, string phoneNumber, int sortOrder, string? sourceUrl = null) =>
+        new(sortOrder, new HotlineEntryDTO(agency, category, availability, phoneNumber, $"tel:{phoneNumber}", sourceUrl));
 
     private sealed record HotlineContact(int SortOrder, HotlineEntryDTO Entry);
 }
 
 public sealed record HotlineDirectoryDTO(bool Demo, IReadOnlyList<HotlineEntryDTO> Contacts);
-public sealed record HotlineEntryDTO(string Agency, string Category, string Availability, string PhoneNumber, string DialUrl);
+public sealed record HotlineEntryDTO(string Agency, string Category, string Availability, string PhoneNumber, string DialUrl, string? SourceUrl = null);

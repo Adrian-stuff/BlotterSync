@@ -53,6 +53,13 @@ function CountChart({ type, data, label }) {
   return <div className="analytics-chart"><canvas ref={canvas} role="img" aria-label={label} /></div>;
 }
 
+export function HistoricalCrimeChart({ counts }) {
+  return <CountChart type="line" label="Annual police-recorded index crimes in Barangay Malanday. Counts are listed below." data={{
+    labels: counts.map(({ year }) => year),
+    datasets: [{ label: 'Police-recorded index crimes', data: counts.map(({ total }) => total), borderColor: colors[0] }],
+  }} />;
+}
+
 export function PublicCharts({ data }) {
   const selectId = useId();
   const [periodId, setPeriod] = useState(data.periods.at(-1)?.id);
