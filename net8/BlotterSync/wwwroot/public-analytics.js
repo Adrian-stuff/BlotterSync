@@ -1,26 +1,29 @@
-async function loadIncidentAnalytics() {
-    const status = document.getElementById('analytics-status');
-    const content = document.getElementById('analytics-content');
+export async function loadIncidentAnalytics(root, signal) {
+    const status = root.querySelector('#analytics-status');
+    const content = root.querySelector('#analytics-content');
     try {
-        const response = await fetch('/api/public/incident-analytics');
+        const response = await fetch('/api/public/incident-analytics', { signal });
         if (response.status === 404) {
             status.textContent = 'Public incident aggregates are not available yet.';
             return;
         }
         if (!response.ok) throw new Error('Analytics request failed.');
         const feed = await response.json();
-        renderIncidentAnalytics(feed, content);
+        signal.throwIfAborted();
+        const cleanup = renderIncidentAnalytics(feed, content);
         status.hidden = true;
-    } catch {
+        return cleanup;
+    } catch (error) {
+        if (error.name === 'AbortError') return;
         content.hidden = true;
         status.textContent = 'Public incident trends are temporarily unavailable.';
     }
 }
 
 function renderIncidentAnalytics(feed, content) {
-    document.getElementById('analytics-demo').hidden = !feed.demo;
-    const periodSelect = document.getElementById('analytics-period');
-    const table = document.getElementById('analytics-rows');
+    content.querySelector('#analytics-demo').hidden = !feed.demo;
+    const periodSelect = content.querySelector('#analytics-period');
+    const table = content.querySelector('#analytics-rows');
     const colors = ['#166d73', '#a24b22', '#405993', '#785494', '#527626', '#875b25'];
     const count = (period, id) => period.cells.find(cell => cell.areaId === id)?.count ?? null;
     const chartOptions = {
@@ -33,9 +36,10 @@ function renderIncidentAnalytics(feed, content) {
     periodSelect.selectedIndex = periodSelect.options.length - 1;
     content.hidden = false;
 
-    const map = L.map('analytics-map', { scrollWheelZoom: false });
+    const map = window.L.map(content.querySelector('#analytics-map'), { scrollWheelZoom: false });
+    const L = window.L;
     const areas = L.featureGroup().addTo(map);
-    const trend = new Chart(document.getElementById('analytics-trend'), {
+    const trend = new window.Chart(content.querySelector('#analytics-trend'), {
         type: 'line',
         data: {
             labels: feed.periods.map(period => period.label),
@@ -49,7 +53,7 @@ function renderIncidentAnalytics(feed, content) {
         },
         options: chartOptions
     });
-    const bars = new Chart(document.getElementById('analytics-areas'), {
+    const bars = new window.Chart(content.querySelector('#analytics-areas'), {
         type: 'bar',
         data: { labels: feed.areas.map(area => area.label), datasets: [{ label: 'Published count', data: [], backgroundColor: colors[0] }] },
         options: chartOptions
@@ -85,6 +89,10 @@ function renderIncidentAnalytics(feed, content) {
 
     periodSelect.addEventListener('change', updatePeriod);
     updatePeriod();
+    return () => {
+        periodSelect.removeEventListener('change', updatePeriod);
+        bars.destroy();
+        trend.destroy();
+        map.remove();
+    };
 }
-
-loadIncidentAnalytics();

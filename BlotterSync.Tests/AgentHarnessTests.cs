@@ -32,10 +32,16 @@ public sealed class AgentHarnessTests
             Data.BlotterRecords.Add(new BlotterRecord { RecordId = 1, DeskOfficerId = 1, CategoryId = 1, TrackingNumber = "TEST-1", Location = "Malanday hall", Narrative = "A bag was reported missing. Ownership is unverified.", Status = "Pending", IncidentDate = DateTime.UtcNow });
             Data.SaveChanges(); Tools = new(Data);
         }
-        public AgentHarness Harness(HttpMessageHandler? handler = null)
+        public AgentHarness Harness(HttpMessageHandler? handler = null, string? codexExecutable = null)
         {
-            var config = new ConfigurationBuilder().AddInMemoryCollection(handler is null ? [] : new Dictionary<string, string?> { ["AI:ApiKey"] = "test-key" }).Build();
-            return new(Store, Tools, new OpenAiAgent(new HttpClient(handler ?? new RejectNetwork()), config), NullLogger<AgentHarness>.Instance);
+            var settings = new Dictionary<string, string?> { ["AI:ApiKey"] = handler is null ? "" : "test-key" };
+            if (codexExecutable is not null)
+            {
+                settings["AI:Provider"] = "codex";
+                settings["AI:CodexExecutable"] = codexExecutable;
+            }
+            var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+            return new(Store, Tools, new OpenAiAgent(new HttpClient(handler ?? new RejectNetwork()), config), new CodexAgent(config), NullLogger<AgentHarness>.Instance);
         }
         public async ValueTask DisposeAsync() { await Data.DisposeAsync(); await Store.DisposeAsync(); await dataConnection.DisposeAsync(); await auditConnection.DisposeAsync(); }
     }
@@ -89,6 +95,25 @@ public sealed class AgentHarnessTests
         await using var f = new Fixture(); var provider = new Responses(Final());
         var run = await f.Harness(provider).RunAsync(Summary(), 2, false, default);
         Assert.Equal("failed", run.Status); Assert.Null(run.Result); Assert.Empty(provider.Requests); Assert.Empty(run.Steps);
+    }
+
+    [Fact] public async Task Codex_preserves_source_scope_and_fails_without_falling_back()
+    {
+        await using var f = new Fixture();
+        var provider = new Responses(Final());
+        var harness = f.Harness(provider, Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+
+        var forbidden = await harness.RunAsync(Summary(), 2, false, default);
+        Assert.Equal("codex", forbidden.Mode);
+        Assert.Equal("failed", forbidden.Status);
+        Assert.Contains("not available to you", forbidden.Error);
+
+        var unavailable = await harness.RunAsync(Summary(), 1, false, default);
+        Assert.Equal("codex", unavailable.Mode);
+        Assert.Equal("failed", unavailable.Status);
+        Assert.Contains("Codex CLI could not start", unavailable.Error);
+        Assert.Null(unavailable.Result);
+        Assert.Empty(provider.Requests);
     }
     [Fact] public async Task Admin_can_summarize_an_officers_record()
     {

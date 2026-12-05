@@ -8,3 +8,5 @@ net8/BlotterSync/**/App_Data
 net8/BlotterSync/wwwroot/portal
 net8/BlotterSync/**/.env*
 net8/BlotterSync/**/*.db*
+net8/BlotterSync/Frontend/node_modules/
+net8/BlotterSync/wwwroot/react/

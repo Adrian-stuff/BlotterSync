@@ -4,7 +4,7 @@ An offline-capable barangay incident workspace built on ASP.NET Core 8. The AI e
 
 ## Run the development demo
 
-Requires the .NET 8 SDK. From PowerShell 7 at the repository root, generate a local signing key and start the app:
+Requires the .NET 8 SDK and Node.js 22.12+ with npm. From PowerShell 7 at the repository root, generate a local signing key and start the app:
 
 ```powershell
 $jwtSigningKey = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))
@@ -16,15 +16,31 @@ dotnet run --project net8/BlotterSync/BlotterSync.csproj --launch-profile http
 
 Open [the officer workspace](http://localhost:5180/workspace.html) and choose **Explore the demo workspace**. Development demo mode seeds eight synthetic incidents in `net8/BlotterSync/App_Data/blottersync-demo.db`. The demo login endpoint is unavailable outside Development or when `Demo:Enabled` is false. The app requires a signing key from Jwt__Key or the Development user secret Jwt:Key. The environment variable takes precedence. Use the same key across restarts or sign in again after rotation.
 
-The runtime frontend is in `net8/BlotterSync/wwwroot`; repository-root HTML files are retained upstream snapshots, not the runtime entrypoints. The application serves the workspace at `/`. `/index.html` retains staff login, `/dashboard.html` retains the legacy dashboard, and `/kiosk.html` retains the community kiosk. The `.slnx` came from the upstream repository; the project commands above work directly with .NET 8.
+The React and Tailwind source is in `net8/BlotterSync/Frontend`. .NET builds and serves the Vite output from `wwwroot/react`. For frontend-only changes, run `npm run build --prefix net8/BlotterSync/Frontend` after the initial dependency restore. All browser API requests use the ASP.NET Core server's origin.
+
+The workspace opens at `/` or `/workspace.html`. Staff can sign in at `/index.html`, manage records and advisories at `/dashboard.html`, and open the public kiosk at `/kiosk.html`. Repository-root HTML files are upstream snapshots.
 
 ## Enable AI
 
-Without a key, the app uses **Local assistance**: verbatim extraction and an administrative verification checklist. This mode performs no model calls and does not claim to summarize or infer facts.
+### Use your Codex sign-in on this laptop
 
-Configure the server with `OPENAI_API_KEY` (or .NET user secrets `AI:ApiKey`) and restart. For example, use the normal secret manager or environment settings of your host. Never put keys in HTML, browser storage or tracked configuration. `AI:Model` defaults to `gpt-5.4-mini`; override it with `AI__Model` for another Responses API model that supports function calling and strict structured output.
+Run BlotterSync under the same OS account you use for Codex. `codex login status` should report **Logged in using ChatGPT**. If needed, use `codex login` and choose ChatGPT. From the repository root, start the local app:
 
-The AI path sends the selected narrative or intake notes and category names to OpenAI. It uses `store: false`, a strict output schema and two allowlisted read-only tools. There are no shell, SQL, web or write tools. Provider errors remain visible failures rather than silently switching to local extraction. No live provider call is part of the test suite; provider behavior is exercised with fake HTTP responses.
+```powershell
+$env:AI__Provider = 'codex'
+$env:AI__CodexExecutable = (Get-Command codex.exe).Source
+dotnet run --project net8/BlotterSync/BlotterSync.csproj --launch-profile http
+```
+
+**Connections** shows **Local Codex is configured**. Each draft uses a fresh, ephemeral `codex exec` session and counts toward the signed-in account's Codex usage. The CLI manages its own credentials. `AI__CodexExecutable` is optional if the native executable is on the server process's PATH. Set `AI__CodexModel` to select a model available to your account, or leave it unset to use the CLI default. If your sign-in uses the OS credential store, set `AI__CodexCredentialStore=keyring`.
+
+Use this mode with the laptop server bound to localhost. Every authorized officer on that server uses the same Codex account. Codex runs locally and sends the selected incident details or intake notes and the category names to OpenAI for inference. The harness reads and authorizes the evidence before invoking Codex, then validates the returned JSON and requires officer review.
+
+### Use the OpenAI API or local extraction
+
+With `AI__Provider` unset, configure `OPENAI_API_KEY` or the .NET user secret `AI:ApiKey` and restart. `AI__Model` defaults to `gpt-5.4-mini`. The Responses API path uses `store: false`, a strict output schema and two allowlisted read-only tools.
+
+With neither provider configured, **Local assistance** extracts supplied text and adds a verification checklist. A configured provider that fails leaves a failed run with an error in the workspace.
 
 ## How review works
 
@@ -91,12 +107,22 @@ A start event is saved before the action is invoked. An outcome is appended afte
 
 ```sh
 dotnet test BlotterSync.Tests/BlotterSync.Tests.csproj
-node --check net8/BlotterSync/wwwroot/workspace.js
+npm run build --prefix net8/BlotterSync/Frontend
 # With the Development demo server on port 5180 and all three SQLite paths configured for a fresh test fixture:
 python3 scripts/smoke-test.py http://127.0.0.1:5180 /path/to/disposable-smoke.db /path/to/disposable-resident-intake.db /path/to/disposable-administrative-audit.db
 ```
 
 The HTTP smoke script first verifies demo mode, creates synthetic test accounts/records in that development database, and checks authentication, isolation, immutable reviews, drafts and explicit filing. Tests never require a cloud database or model key.
+
+Run the browser layout checks with Node.js 22.13 or later from the repository root:
+
+```powershell
+dotnet build net8/BlotterSync/BlotterSync.csproj -c Release
+npm exec --prefix net8/BlotterSync/Frontend -- playwright install chromium
+npm run check:layout --prefix net8/BlotterSync/Frontend
+```
+
+The checker starts its own loopback .NET instance with a disposable demo database. It covers the signed-in workspace, admin dashboard, and public kiosk at five viewport sizes. Set `LAYOUT_BROWSER_PATH` to use an installed Chrome or Edge executable. Pass `-- --shots <directory>` to save screenshots or `-- --assembly <path>` to use a different .NET build.
 
 See [the implementation plan](docs/AI_IMPLEMENTATION_PLAN.md) for architecture and acceptance criteria, and [the agent API](docs/AGENT_API.md) for endpoint contracts.
 

@@ -4,7 +4,7 @@ Every endpoint requires an officer JWT in `Authorization: Bearer …`. All paths
 
 | Method | Path | Behavior |
 | --- | --- | --- |
-| GET | `/api/agent/status` | Local or OpenAI mode, model name, turn and timeout limits. Never returns credentials. |
+| GET | `/api/agent/status` | Configured mode (`local`, `openai` or `codex`), model override where applicable, and run limits. |
 | POST | `/api/agent/runs` | Execute a bounded run and return the persisted run view. Six requests per officer per minute; at most two active process-wide. |
 | GET | `/api/agent/runs` | Most recent 50 runs belonging to the signed-in officer. |
 | GET | `/api/agent/runs/{id}` | Personal run, its result and tool activity. Another officer receives 404. |
@@ -32,6 +32,8 @@ Run statuses: `running`, `needs_review`, `accepted`, `rejected`, `failed`, `canc
 
 Results contain `title`, `summary`, `suggestedCategory`, `location`, `missingInformation`, `nextSteps`, and `sourceRecordIds`. For summaries, source references must match exactly the selected record; intakes cannot reference saved records. Category names must exist in the category directory. Locations must occur in the input evidence. These checks validate structure and references, not the factual correctness of generated prose.
 
-The harness forces a scoped source read before summary generation. Tool calls are dispatched through `AgentTools`, which repeats authorization and task-scope checks. OpenAI receives a strict JSON schema and tools `read_incident(recordId)` and `list_categories()`. A run permits at most four model turns, six requested tool calls, 1,800 output tokens per turn, a 256 KB provider response and 60 seconds overall. Unknown tools, malformed output, unsupported references, refusals and incomplete model responses fail visibly. No automatic provider retries are made.
+The harness forces a scoped source read before summary generation. Every run has a 60-second timeout. In `openai` mode, the Responses API receives a strict JSON schema and two read-only tools, `read_incident(recordId)` and `list_categories()`. `AgentTools` repeats authorization and scope checks on each call. This mode permits four model turns, six requested tool calls, 1,800 output tokens per turn and a 256 KB provider response.
+
+In `codex` mode, the already scoped evidence is passed to a single structured-output `codex exec` invocation using the server OS user's ChatGPT login. The invocation uses an isolated working directory and disables shell, web, apps, plugins and subagents. The harness consumes the final JSON and applies the same result validation and review workflow as in `openai` mode.
 
 Audit entries retain only final structured results, run metadata, concise tool activity and review decisions. Raw model responses and hidden reasoning are not stored. Original intake notes are saved as `sourceNotes` on the run for source comparison after reloading. Older runs have null sourceNotes and the UI identifies that missing snapshot explicitly. Run state resides outside the cloud-synced record schema.
