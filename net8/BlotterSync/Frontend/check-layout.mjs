@@ -196,6 +196,15 @@ async function dashboard(page, base, mobile, admin) {
   await visible(page.getByRole("button", { name: "Export analytics CSV" }), "Administrator export action is missing.");
   await noHorizontalOverflow(page, "Administrator reports");
   if (mobile) await menu.click();
+  await page.getByRole("button", { name: "Incident trends", exact: true }).click();
+  const trends = page.getByRole("region", { name: "Incident trends" });
+  await visible(trends, "The administrator trends section did not render.");
+  await trends.getByLabel("Reporting period").selectOption("0");
+  await visible(heading(page, "Incidents by month", 3), "All-history trends did not load.");
+  await visible(heading(page, "Incident categories", 3), "The category chart did not load.");
+  await visible(heading(page, "Current case status", 3), "The status chart did not load.");
+  await noHorizontalOverflow(page, "Incident trends");
+  if (mobile) await menu.click();
   await page.getByRole("button", { name: "Advisories", exact: true }).click();
   await visible(heading(page, "Safety advisories", 2), "The administrator advisory editor did not render.");
   await visible(page.getByRole("button", { name: "Save draft" }), "The advisory draft action is missing.");

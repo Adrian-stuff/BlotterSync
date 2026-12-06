@@ -19,6 +19,10 @@
   .standalone-field { @apply grid gap-1.5 text-sm font-medium; }
   .skip-link { @apply sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-white focus:p-3; }
   .print-report { display: none; }
+  .trend-chart-row { @apply grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)_auto] items-center gap-2 text-sm tabular-nums sm:gap-4; }
+  .trend-chart-row strong { @apply min-w-6 text-right; }
+  .trend-bar-track { @apply h-2 overflow-hidden rounded-full bg-slate-100; }
+  .trend-bar-fill { @apply h-full rounded-full bg-desk-blue; }
 }
 
 @media print {

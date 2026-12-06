@@ -3,6 +3,7 @@ import { api, clearSession, download, stream } from "./api";
 import { Icon } from "./icons";
 import { ChatPage } from "./chat";
 import { AdminView } from "./admin";
+import { IncidentTrends } from "./incident-trends";
 import { Brand, Shell, allPages, barangayPages, workspaceHome } from "./shell";
 import { Assistant, Button, Connections, History, Intake, Metrics, QueueSummary, Register } from "./workspace-views";
 
@@ -397,11 +398,15 @@ function Desk({ token, endSession }) {
     <main id="main" className={page === "chat" ? "chat-main" : undefined}>
       {me.demo && <div className="demo-banner">Demo workspace <span>All incident records are synthetic.</span></div>}
       {error && <div className="error-banner" role="alert"><Icon name="alert" /><span>{error}</span></div>}
-      {page !== "chat" && <div className="page-heading"><div><h1>{heading}</h1><p>{description}</p></div>
+      {page !== "chat" && <div className="page-heading"><div><h1 id="workspace-page-heading">{heading}</h1><p>{description}</p></div>
         {page === "records" ? <Button kind="primary" icon="plus" onClick={() => setEncoding(true)}>Encode new blotter</Button>
           : page !== "intake" && !adminPage && <Button kind="primary" icon="plus" onClick={() => navigate("intake")}>New incident</Button>}</div>}
       {page === "overview" && <Metrics records={records} onFilter={status => navigate("incidents", status)} />}
-      {adminPage ? <AdminView key={page} view={page} me={me} records={records} categories={categories} call={call} guarded={guarded}
+      {page === "trends" ? (
+        me.role === "Admin"
+          ? <IncidentTrends call={call} categories={categories} headingId="workspace-page-heading" />
+          : <p>Incident trends are available to administrators.</p>
+      ) : adminPage ? <AdminView key={page} view={page} me={me} records={records} categories={categories} call={call} guarded={guarded}
         encoding={encoding} setEncoding={setEncoding} notify={setToast}
         onFiled={record => setData(previous => ({ ...previous, records: [record, ...previous.records] }))} />
       : page === "chat" ? <ChatPage call={call} streamChat={streamChat} records={records} agent={agent}

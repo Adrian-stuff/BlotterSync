@@ -16,6 +16,7 @@ export const deskPages = {
 export const barangayPages = {
   records: ["shield", "Digital blotter", "Digital blotter", "Every record in the barangay register, latest first. Encode official blotters here."],
   analytics: ["pin", "Spatial analytics", "Spatial analytics", "Where and when incidents cluster, from the records in your access."],
+  trends: ["history", "Incident trends", "Incident trends", "Track recorded incidents by date, category, and status."],
   reports: ["print", "Reports", "Reports", "Print and export official documents. They contain confidential incident details."],
   notices: ["bell", "Advisories", "Safety advisories", "Write, review and publish advisories for the community kiosk."],
 };
@@ -33,10 +34,10 @@ function initials(name = "") {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join("").toUpperCase();
 }
 
-function NavGroup({ label, heading, pages, current, counts, go, children }) {
+function NavGroup({ label, heading, pages, current, counts, go, canViewTrends, children }) {
   return <nav aria-label={label} className="nav-group">
     <p className="nav-heading">{heading}</p>
-    {Object.entries(pages).map(([key, [icon, name]]) => {
+    {Object.entries(pages).filter(([key]) => key !== "trends" || canViewTrends).map(([key, [icon, name]]) => {
       const props = { className: "nav-button" + (key === current ? " active" : ""), "aria-current": key === current ? "page" : undefined };
       const count = counts[key];
       const inner = <><Icon name={icon} />{name}{count?.value > 0 && <span className={"nav-count" + (count.attention ? " attention" : "")}
@@ -67,7 +68,7 @@ export function Shell({ me, sync, current, label, onNavigate, counts = {}, onSig
       <Brand />
       <div className="barangay"><Icon name="pin" /><span>Barangay Malanday<small>{me?.role === "Admin" ? "Administrator" : "Officer workspace"}</small></span></div>
       <NavGroup label="Workspace" heading="Desk" pages={deskPages} current={current} counts={counts} go={onNavigate && go} />
-      <NavGroup label="Barangay" heading="Barangay" pages={barangayPages} current={current} counts={counts} go={onNavigate && go}>
+      <NavGroup label="Barangay" heading="Barangay" pages={barangayPages} current={current} counts={counts} go={onNavigate && go} canViewTrends={me?.role === "Admin"}>
         <a className="nav-button" href="/kiosk.html"><Icon name="external" />Community kiosk</a>
       </NavGroup>
       <div className="sidebar-bottom">
