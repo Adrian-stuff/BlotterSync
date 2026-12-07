@@ -98,17 +98,18 @@ reportForm.addEventListener('submit', async event => {
     button.disabled = true;
     reportStatus.textContent = 'Preparing report…';
     try {
-        const response = await fetch('/api/staff/reports/monthly-incidents/' + encodeURIComponent(month) + '.pdf', {
+        const response = await fetch('/api/staff/reports/monthly-incidents/linked/' + encodeURIComponent(month) + '.pdf', {
             headers: { Authorization: 'Bearer ' + token }
         });
         if (response.status === 401 || response.status === 403) throw new Error('An administrator account is required.');
         if (response.status === 400) throw new Error('Choose a valid reporting month.');
+        if (response.status === 503) throw new Error('The Supabase incident report is unavailable. Check the connection and try again.');
         if (!response.ok) throw new Error('The monthly report is temporarily unavailable.');
 
         const url = URL.createObjectURL(await response.blob());
         const download = document.createElement('a');
         download.href = url;
-        download.download = 'Malanday_IncidentStatistics_' + month + '_Draft.pdf';
+        download.download = 'Malanday_IncidentStatistics_' + month + '_Supabase_Draft.pdf';
         download.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
         reportStatus.textContent = 'Draft PDF ready.';

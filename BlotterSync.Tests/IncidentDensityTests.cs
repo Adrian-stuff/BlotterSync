@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using BlotterSync.Controllers;
 using BlotterSync.Models;
+using BlotterSync.Reporting;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -56,6 +57,26 @@ public class IncidentDensityTests
         Assert.Contains("(No verified incidents for this month.)", emptyContents);
         Assert.Contains("(31 Jul 2026)", emptyContents);
         Assert.IsType<BadRequestObjectResult>(await controller.Download("2026-13", default));
+        var unavailable = Assert.IsType<ObjectResult>(await controller.DownloadLinked("2026-02",
+            new ConfigurationBuilder().Build(), default));
+        Assert.Equal(503, unavailable.StatusCode);
+    }
+
+    [Fact]
+    public void LinkedMonthlyPdfIncludesBothTotalsAndDailyMappedCounts()
+    {
+        var incidents = new int[30];
+        var mapped = new int[30];
+        incidents[0] = 6;
+        incidents[29] = 10;
+        mapped[0] = 2;
+        mapped[29] = 7;
+        var contents = Encoding.ASCII.GetString(MonthlyIncidentPdf.Render(new DateOnly(2026, 11, 1), incidents, mapped));
+        Assert.Contains("292 689 Td (16)", contents);
+        Assert.Contains("470 689 Td (9)", contents);
+        Assert.Contains("292 136 Td (10)", contents);
+        Assert.Contains("470 136 Td (7)", contents);
+        Assert.Contains("Source: Supabase PostGIS", contents);
     }
 
     [Fact]

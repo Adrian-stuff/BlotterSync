@@ -6,7 +6,7 @@ namespace BlotterSync.Reporting;
 // A single A4 draft page with fixed labels and numeric statistics. No record text enters the PDF.
 internal static class MonthlyIncidentPdf
 {
-    internal static byte[] Render(DateOnly month, int[] dailyCounts)
+    internal static byte[] Render(DateOnly month, int[] dailyCounts, int[]? mappedCounts = null)
     {
         var page = new StringBuilder();
         void Label(string value, int x, int y, int size = 10, bool bold = false)
@@ -24,20 +24,30 @@ internal static class MonthlyIncidentPdf
         Label("Monthly incident statistics", 48, 757, 25, true);
         Label(month.ToString("MMMM yyyy", CultureInfo.InvariantCulture) + "  |  Asia/Manila", 48, 733, 11);
         Rule(718);
-        Label("Total verified incidents", 48, 691, 14, true);
-        Label(Count(dailyCounts.Sum()), 470, 689, 18, true);
-        Label("Coverage: verified, unarchived blotters by local incident date.", 48, 669);
+        Label(mappedCounts is null ? "Total verified incidents" : "Total incidents", 48, 691, 14, true);
+        Label(Count(dailyCounts.Sum()), mappedCounts is null ? 470 : 292, 689, 18, true);
+        if (mappedCounts is null)
+            Label("Coverage: verified, unarchived blotters by local incident date.", 48, 669);
+        else
+        {
+            Label("Mapped", 370, 691, 14, true);
+            Label(Count(mappedCounts.Sum()), 470, 689, 18, true);
+            Label("Source: Supabase PostGIS. Mapped counts include incidents with linked locations.", 48, 669);
+        }
         if (dailyCounts.All(count => count == 0))
-            Label("No verified incidents for this month.", 48, 651);
+            Label(mappedCounts is null ? "No verified incidents for this month." : "No incidents for this month.", 48, 651);
 
         Label("Incident date", 48, 624, 10, true);
-        Label("Incidents", 470, 624, 10, true);
+        var incidentsColumn = mappedCounts is null ? 470 : 292;
+        Label("Incidents", incidentsColumn, 624, 10, true);
+        if (mappedCounts is not null) Label("Mapped incidents", 470, 624, 10, true);
         Rule(615);
         for (var day = 0; day < dailyCounts.Length; day++)
         {
             var y = 600 - day * 16;
             Label(month.AddDays(day).ToString("dd MMM yyyy", CultureInfo.InvariantCulture), 48, y);
-            Label(Count(dailyCounts[day]), 470, y);
+            Label(Count(dailyCounts[day]), incidentsColumn, y);
+            if (mappedCounts is not null) Label(Count(mappedCounts[day]), 470, y);
         }
         Rule(81);
         Label("BlotterSync  |  Administrative use", 48, 61, 9);
