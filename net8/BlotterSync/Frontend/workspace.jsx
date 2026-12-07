@@ -404,7 +404,7 @@ function Desk({ token, endSession }) {
       {page === "overview" && <Metrics records={records} onFilter={status => navigate("incidents", status)} />}
       {page === "trends" ? (
         me.role === "Admin"
-          ? <IncidentTrends call={call} categories={categories} headingId="workspace-page-heading" />
+          ? <IncidentTrends call={call} categories={categories} demo={me.demo} headingId="workspace-page-heading" />
           : <p>Incident trends are available to administrators.</p>
       ) : adminPage ? <AdminView key={page} view={page} me={me} records={records} categories={categories} call={call} guarded={guarded}
         encoding={encoding} setEncoding={setEncoding} notify={setToast}

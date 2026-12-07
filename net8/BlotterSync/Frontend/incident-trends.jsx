@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { when } from "./api";
+import { IncidentTrendsMap } from "./incident-trends-map";
 import { Button } from "./workspace-views";
 
 const number = new Intl.NumberFormat("en-PH");
@@ -76,11 +77,14 @@ export function IncidentTrends({ call, categories, demo, headingId }) {
         : ""}
     </div>
     {visibleResult?.error && <p className="error-banner m-0" role="alert">{visibleResult.error}</p>}
-    {visibleResult?.data && <TrendResults data={visibleResult.data} />}
+    {visibleResult?.data && <TrendResults data={visibleResult.data}>
+      <IncidentTrendsMap key={url + "|" + refresh} call={call} current={visibleResult.data.current}
+        allDates={days === "0"} category={category} demo={demo} />
+    </TrendResults>}
   </section>;
 }
 
-function TrendResults({ data }) {
+function TrendResults({ data, children }) {
   const { current, previous, bucketUnit, buckets, categories, statuses } = data;
   const maximum = Math.max(1, ...buckets.map(bucket => bucket.count));
   const range = current.start ? dateLabel(current.start, current.end, true) : "Through " + dateLabel(current.end, current.end, true);
@@ -90,6 +94,7 @@ function TrendResults({ data }) {
       <TrendMetric label="Recorded incidents" value={number.format(current.total)} detail={range} />
       {previous && <TrendComparison current={current} previous={previous} />}
     </dl>
+    {children}
     <section className="standalone-panel">
       <h3 className="m-0 text-base">Incidents by {bucketUnit}</h3>
       {current.total === 0 && <p className="mb-0 text-sm text-desk-muted">No incidents match this period and category.</p>}

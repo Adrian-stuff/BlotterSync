@@ -18,7 +18,7 @@ public sealed class IncidentDensityController(BlotterSyncContext db, IConfigurat
     [HttpGet]
     [AuditOperation("Read", "IncidentDensity")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    public async Task<IActionResult> Get(DateOnly from, DateOnly through, CancellationToken ct)
+    public async Task<IActionResult> Get(DateOnly from, DateOnly through, CancellationToken ct, int? categoryId = null)
     {
         if (from <= DateOnly.MinValue || through >= DateOnly.MaxValue || through < from ||
             through.DayNumber - from.DayNumber >= 93)
@@ -29,6 +29,7 @@ public sealed class IncidentDensityController(BlotterSyncContext db, IConfigurat
         var officer = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         var records = await db.BlotterRecords.AsNoTracking()
             .Where(r => (admin || r.DeskOfficerId == officer) && r.Status != BlotterRecord.ArchivedStatus &&
+                (categoryId == null || r.CategoryId == categoryId) &&
                 r.IncidentDate >= start && r.IncidentDate < end && r.Details != null && r.Details.VerifiedAtUtc != null)
             .Select(r => new { r.RecordId, r.IncidentDate }).ToListAsync(ct);
 
