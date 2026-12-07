@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { request, when } from "./api";
 import { Icon } from "./icons";
 import { Badge, Button, Metrics } from "./workspace-views";
+import { ResidentReports } from "./residents";
 
 const initialAdvisory = { message: "", severity: "Info", expires: "" };
 
@@ -48,6 +49,9 @@ export function AdminView({ view, me, records, categories, call, guarded, encodi
           <AdminRecords records={records} />
         </section>
       </>}
+      {view === "residents" && (admin ? <ResidentReports call={call} categories={categories} onFiled={onFiled} notify={notify} />
+        : <section className="panel padded"><h2 className="panel-title">Resident reports</h2>
+          <p className="hint">Only administrators can verify residents and review their submissions. Ask an administrator for help with a receipt ID.</p></section>)}
       {view === "analytics" && <section className="panel padded">
         <h2 className="panel-title">Incident density and peak hours</h2>
         <p className="hint" style={{ margin: "6px 0 20px" }}>Open the map and hourly chart for any date range.</p>

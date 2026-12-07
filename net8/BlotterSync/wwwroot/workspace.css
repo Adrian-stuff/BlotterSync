@@ -248,6 +248,8 @@ main { flex: 1; width: 100%; max-width: 1480px; margin: 0 auto; padding: 32px 32
 .badge.resolved, .badge.accepted { color: var(--ok); background: var(--ok-soft); }
 .badge.dismissed, .badge.rejected, .badge.cancelled, .badge.unknown { color: var(--idle); background: var(--idle-soft); }
 .badge.failed { color: var(--bad); background: var(--bad-soft); }
+.badge.submitted { color: var(--warn); background: var(--warn-soft); }
+.badge.approved, .badge.converted { color: var(--ok); background: var(--ok-soft); }
 .error-banner, .success-banner {
   display: flex; gap: 10px; align-items: flex-start; margin: 0 0 20px; padding: 12px 14px;
   border-radius: var(--r-sm); font-size: 0.9375rem; line-height: 1.5;
@@ -862,3 +864,15 @@ main.chat-main { max-width: none; padding: 20px 24px 24px; }
 /* ChatGPT device sign-in: the one-time code the officer types at OpenAI. */
 .device-code { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 4px 0 14px; }
 .device-code > span { font-family: var(--font-mono, ui-monospace, monospace); font-size: 1.5rem; font-weight: 600; letter-spacing: 0.12em; padding: 8px 14px; border: 1px solid var(--line); border-radius: var(--r-sm); user-select: all; }
+
+/* Resident reports */
+.receipt-lookup { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; max-width: 640px; }
+.receipt-lookup .form-field { flex: 1 1 320px; }
+.check-inline { display: inline-flex; align-items: center; gap: 8px; font-size: 0.875rem; color: var(--ink-2); white-space: nowrap; }
+.submission-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px 24px; margin: 16px 0; }
+.submission-facts dt { font-size: 0.8125rem; color: var(--muted); }
+.submission-facts dd { margin: 2px 0 0; font-size: 0.9375rem; overflow-wrap: anywhere; }
+.submission-label { margin: 16px 0 4px; font-size: 0.9375rem; font-weight: 600; }
+.submission-step { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line, #e4e4e0); }
+.submission-step h3 { margin: 0 0 4px; font-size: 1rem; font-weight: 600; }
+.submission-step .hint { margin: 0 0 12px; }
