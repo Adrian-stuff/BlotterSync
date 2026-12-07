@@ -203,24 +203,29 @@ async function dashboard(page, base, mobile, admin) {
   await visible(page.getByRole("button", { name: "Export analytics CSV" }), "Administrator export action is missing.");
   await page.evaluate(() => {
     window.print = () => {
-      window.printedTracking = [...document.querySelectorAll(".print-report dl dd")][0]?.textContent;
+      window.printedTracking = [...document.querySelectorAll(".print-report article")]
+        .map(article => article.querySelector("dd").textContent);
       setTimeout(() => window.dispatchEvent(new Event("afterprint")), 0);
     };
   });
   const print = page.getByRole("button", { name: "Print blotter report" });
   const blotter = page.getByLabel("Blotter to print");
   assert.equal(await print.isDisabled(), true);
-  const tracking = await blotter.locator("option").nth(1).textContent();
-  const trackingNumber = tracking.split(" · ")[0].trim();
-  await page.getByLabel("Find a blotter").fill(trackingNumber);
-  assert.equal(await blotter.locator("option").count(), 2);
-  for (let i = 0; i < 2; i++) {
-    const value = await blotter.locator("option").nth(1).getAttribute("value");
-    await blotter.selectOption(value);
-    await print.click();
-    await page.locator(".print-report").waitFor({ state: "detached" });
-    assert.equal(await page.evaluate(() => window.printedTracking), trackingNumber);
+  const choices = (await blotter.locator("option").allTextContents()).slice(1, 3)
+    .map(label => label.split(" · ")[0].trim());
+  for (const tracking of choices) {
+    await page.getByLabel("Find a blotter").fill(tracking);
+    assert.equal(await blotter.locator("option").count(), 2);
+    await blotter.selectOption(await blotter.locator("option").nth(1).getAttribute("value"));
+    await page.getByRole("button", { name: "Add blotter", exact: true }).click();
   }
+  await print.click();
+  await page.locator(".print-report").waitFor({ state: "detached" });
+  assert.deepEqual(await page.evaluate(() => window.printedTracking), choices);
+  await page.getByRole("button", { name: "Remove " + choices[0], exact: true }).click();
+  await print.click();
+  await page.locator(".print-report").waitFor({ state: "detached" });
+  assert.deepEqual(await page.evaluate(() => window.printedTracking), choices.slice(1));
   await noHorizontalOverflow(page, "Administrator reports");
   if (mobile) await menu.click();
   await page.getByRole("button", { name: "Incident trends", exact: true }).click();

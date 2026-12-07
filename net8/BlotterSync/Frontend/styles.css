@@ -31,4 +31,5 @@
   .print-report { display: block; }
   .print-report dt { margin-top: .65rem; font-weight: bold; }
   .print-report dd { margin: 0; overflow-wrap: anywhere; }
+  .print-report article + article { break-before: page; }
 }

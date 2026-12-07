@@ -1,5 +1,6 @@
 using BlotterSync.Audit;
 using System.Data;
+using System.Globalization;
 using System.Security.Claims;
 using System.Text;
 using AutoMapper;
@@ -121,33 +122,71 @@ namespace BlotterSync.Controllers
         [AuditOperation("Export", "BlotterRecord")]
         [HttpGet("Export")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-        public async Task ExportBlotterRecordsToCSV([FromQuery] bool includeArchived = false, CancellationToken ct = default)
+        public async Task<IActionResult> ExportBlotterRecordsToCSV(
+            [FromQuery] bool includeArchived = false,
+            [FromQuery] int? categoryId = null,
+            [FromQuery] DateOnly? fromDate = null,
+            [FromQuery] DateOnly? throughDate = null,
+            [FromQuery] string? status = null,
+            [FromQuery] string? location = null,
+            [FromQuery] string? trackingNumber = null,
+            CancellationToken ct = default)
         {
+            if (fromDate > throughDate || fromDate == DateOnly.MinValue || throughDate == DateOnly.MaxValue)
+                return BadRequest("Choose a valid incident date range in Philippine time.");
+
+            var manila = TimeZoneInfo.FindSystemTimeZoneById("Asia/Manila");
             var query = AccessibleRecords();
-            if (!includeArchived)
-            {
+            if (!includeArchived && status != BlotterRecord.ArchivedStatus)
                 query = query.Where(b => b.Status != BlotterRecord.ArchivedStatus);
+            if (categoryId is { } classification)
+                query = query.Where(b => b.CategoryId == classification);
+            if (fromDate is { } start)
+            {
+                var startUtc = TimeZoneInfo.ConvertTimeToUtc(start.ToDateTime(TimeOnly.MinValue), manila);
+                query = query.Where(b => b.IncidentDate >= startUtc);
+            }
+            if (throughDate is { } end)
+            {
+                var endUtc = TimeZoneInfo.ConvertTimeToUtc(end.AddDays(1).ToDateTime(TimeOnly.MinValue), manila);
+                query = query.Where(b => b.IncidentDate < endUtc);
+            }
+            if (!string.IsNullOrWhiteSpace(status))
+                query = query.Where(b => b.Status == status);
+            if (!string.IsNullOrWhiteSpace(location))
+            {
+                var term = location.Trim().ToLowerInvariant();
+                query = query.Where(b => b.Location.ToLower().Contains(term));
+            }
+            if (!string.IsNullOrWhiteSpace(trackingNumber))
+            {
+                var reference = trackingNumber.Trim().ToUpperInvariant();
+                query = query.Where(b => b.TrackingNumber.ToUpper() == reference);
             }
 
             var records = query.AsNoTracking().OrderByDescending(b => b.IncidentDate).ThenByDescending(b => b.RecordId)
-                .Select(b => new { b.TrackingNumber, b.IncidentDate, b.Location, b.Status, b.Narrative });
+                .Select(b => new { b.TrackingNumber, Classification = b.Category.Name, b.IncidentDate, b.Location, b.Status, b.Narrative });
 
             Response.ContentType = "text/csv";
-            Response.Headers.ContentDisposition = $"attachment; filename=Malanday_BlotterReport_{DateTime.UtcNow:yyyyMMdd}.csv";
+            var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, manila);
+            Response.Headers.ContentDisposition = $"attachment; filename=Malanday_BlotterReport_{today:yyyyMMdd}.csv";
             await using var writer = new StreamWriter(Response.Body, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true),
-                bufferSize: 16_384, leaveOpen: true);
-            await writer.WriteLineAsync("Tracking Number,Incident Date,Location,Status,Narrative".AsMemory(), ct);
+                bufferSize: 16_384, leaveOpen: true) { NewLine = "\r\n" };
+            await writer.WriteLineAsync("Tracking Number,Classification,Incident Date (PHT),Location,Status,Narrative".AsMemory(), ct);
             await foreach (var record in records.AsAsyncEnumerable().WithCancellation(ct))
             {
+                var date = TimeZoneInfo.ConvertTimeFromUtc(record.IncidentDate, manila);
                 var line = string.Join(",",
                     CsvField(record.TrackingNumber),
-                    CsvField(record.IncidentDate.ToString("yyyy-MM-dd HH:mm")),
+                    CsvField(record.Classification),
+                    CsvField(date.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)),
                     CsvField(record.Location),
                     CsvField(record.Status),
                     CsvField(record.Narrative));
                 await writer.WriteLineAsync(line.AsMemory(), ct);
             }
             await writer.FlushAsync(ct);
+            return new EmptyResult();
         }
 
         [AuditOperation("Create", "BlotterRecord", ResultId = "RecordId")]

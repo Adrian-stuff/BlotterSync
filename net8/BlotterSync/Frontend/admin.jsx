@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { download, when } from "./api";
 import { Icon } from "./icons";
-import { Badge, Button, Metrics } from "./workspace-views";
+import { Badge, Button, Metrics, statuses } from "./workspace-views";
 
 const initialAdvisory = { message: "", severity: "Info", expires: "" };
 const pageSize = 50;
@@ -13,7 +13,8 @@ export function AdminView({ view, me, records, categories, call, guarded, encodi
   const [exporting, setExporting] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState("");
-  const [printRecord, setPrintRecord] = useState(null);
+  const [printIds, setPrintIds] = useState([]);
+  const [printRecords, setPrintRecords] = useState(null);
   const downloadRequest = useRef(null);
   const printCleanup = useRef(null);
   const printChoices = useMemo(() => {
@@ -32,20 +33,34 @@ export function AdminView({ view, me, records, categories, call, guarded, encodi
     return matches;
   }, [records, search, view]);
   const selected = printChoices.find(record => String(record.recordId) === selectedId);
+  const chosenRecords = useMemo(() => {
+    const ids = new Set(printIds);
+    return ids.size ? records.filter(record => ids.has(record.recordId)) : [];
+  }, [printIds, records]);
+  const classificationNames = useMemo(() => new Map(categories.map(category => [category.categoryId, category.name])), [categories]);
   const admin = me.role === "Admin";
   useEffect(() => () => {
     downloadRequest.current?.abort();
     printCleanup.current?.();
   }, []);
 
-  async function exportCsv() {
+  async function exportCsv(event) {
+    event.preventDefault();
     if (downloadRequest.current) return;
+    const filters = new URLSearchParams();
+    for (const [name, value] of new FormData(event.currentTarget)) {
+      if (value.trim()) filters.set(name, value.trim());
+    }
+    if (filters.has("fromDate") && filters.has("throughDate") && filters.get("fromDate") > filters.get("throughDate")) {
+      setError("The end date must be on or after the start date.");
+      return;
+    }
     const controller = new AbortController();
     downloadRequest.current = controller;
     setExporting(true);
     setError("");
     try {
-      await guarded(download, "/api/BlotterRecords/Export", { signal: controller.signal });
+      await guarded(download, "/api/BlotterRecords/Export?" + filters, { signal: controller.signal });
     } catch (error) {
       if (!controller.signal.aborted)
         setError(error.status === 403 ? "Only administrators can export reports." : error.message);
@@ -54,18 +69,23 @@ export function AdminView({ view, me, records, categories, call, guarded, encodi
       if (!controller.signal.aborted) setExporting(false);
     }
   }
-  function printReport(event) {
-    event.preventDefault();
-    if (!selected || printCleanup.current) return;
+  function addBlotter() {
+    if (!selected) return;
+    setPrintIds(ids => ids.includes(selected.recordId) || ids.length >= pageSize ? ids : [...ids, selected.recordId]);
+    setSelectedId("");
+  }
+
+  function printReport() {
+    if (!chosenRecords.length || printCleanup.current) return;
     const finish = () => {
       window.removeEventListener("afterprint", finish);
       document.documentElement.classList.remove("printing-report");
       printCleanup.current = null;
-      setPrintRecord(null);
+      setPrintRecords(null);
     };
     printCleanup.current = finish;
     window.addEventListener("afterprint", finish, { once: true });
-    flushSync(() => setPrintRecord(selected));
+    flushSync(() => setPrintRecords(chosenRecords));
     document.documentElement.classList.add("printing-report");
     try {
       window.print();
@@ -93,17 +113,17 @@ export function AdminView({ view, me, records, categories, call, guarded, encodi
       {view === "reports" && <section className="panel padded">
         <h2 className="panel-title">Export official documents</h2>
         <p className="hint" style={{ margin: "6px 0 20px" }}>Printed and exported reports contain confidential incident details.</p>
-        <form className="grid gap-3 mb-5" onSubmit={printReport}>
+        <div className="grid gap-3 mb-5">
           <div className="standalone-field">
             <label htmlFor="blotter-print-search">Find a blotter</label>
             <input id="blotter-print-search" type="search" placeholder="Tracking number or location"
-              value={search} disabled={!records.length || !!printRecord}
+              value={search} disabled={!records.length || !!printRecords}
               onChange={event => { setSearch(event.target.value); setSelectedId(""); }} />
           </div>
           <div className="standalone-field min-w-0">
             <label htmlFor="blotter-print-record">Blotter to print</label>
             <select className="w-full min-w-0" id="blotter-print-record" value={selected ? selectedId : ""}
-              disabled={!printChoices.length || !!printRecord} required onChange={event => setSelectedId(event.target.value)}>
+              disabled={!printChoices.length || !!printRecords} onChange={event => setSelectedId(event.target.value)}>
               <option value="">{printChoices.length ? "Choose a blotter" : "No matching blotters"}</option>
               {printChoices.map(record => <option key={record.recordId} value={record.recordId}>
                 {record.trackingNumber} · {when(record.incidentDate, fullDate)} · {record.location}
@@ -111,12 +131,42 @@ export function AdminView({ view, me, records, categories, call, guarded, encodi
             </select>
           </div>
           {printChoices.length === 20 && <small>Showing the first 20 matches. Search by tracking number to narrow the results.</small>}
-          <div><Button icon="print" type="submit" disabled={!selected || !!printRecord}>Print blotter report</Button></div>
-        </form>
+          <div><Button icon="plus" onClick={addBlotter}
+            disabled={!selected || printIds.includes(selected.recordId) || printIds.length >= pageSize || !!printRecords}>Add blotter</Button></div>
+          <p className="hint m-0" role="status">{chosenRecords.length} selected. Add up to {pageSize} per print job.</p>
+          {chosenRecords.length > 0 && <ul className="grid gap-2 list-none p-0 m-0" aria-label="Selected blotters">
+            {chosenRecords.map(record => <li key={record.recordId} className="flex flex-wrap items-center justify-between gap-x-3">
+              <span className="wrap-break-word">{record.trackingNumber} · {record.location}</span>
+              <Button kind="quiet" disabled={!!printRecords} onClick={() => setPrintIds(ids => ids.filter(id => id !== record.recordId))}
+                aria-label={"Remove " + record.trackingNumber}>Remove</Button>
+            </li>)}
+          </ul>}
+          <div><Button icon="print" onClick={printReport} disabled={!chosenRecords.length || !!printRecords}>Print blotter report</Button></div>
+        </div>
+        {admin && <form className="grid gap-3 mb-5" aria-labelledby="csv-heading" onSubmit={exportCsv}>
+          <h3 id="csv-heading" className="m-0">CSV export filters</h3>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="standalone-field min-w-0">Classification
+              <select name="categoryId"><option value="">All classifications</option>
+                {categories.map(category => <option key={category.categoryId} value={category.categoryId}>{category.name}</option>)}
+              </select>
+            </label>
+            <label className="standalone-field">Status
+              <select name="status"><option value="">All statuses</option>
+                {[...statuses, "Archived"].map(status => <option key={status}>{status}</option>)}
+              </select>
+            </label>
+            <label className="standalone-field">Incident date from<input name="fromDate" type="date" /></label>
+            <label className="standalone-field">Incident date through<input name="throughDate" type="date" /></label>
+            <label className="standalone-field">Location<input name="location" type="search" /></label>
+            <label className="standalone-field">Tracking number<input name="trackingNumber" type="search" /></label>
+          </div>
+          <small>Dates are inclusive and use Philippine time.</small>
+          <label className="flex items-center gap-2"><input name="includeArchived" type="checkbox" value="true" /> Include archived records</label>
+          <div><Button icon="download" type="submit" disabled={exporting}
+            aria-label="Export analytics CSV">{exporting ? "Preparing CSV…" : "Export analytics CSV"}</Button></div>
+        </form>}
         <div className="action-tiles">
-          {admin && <button type="button" className="action-tile" onClick={exportCsv} disabled={exporting}
-            aria-label="Export analytics CSV"><Icon name="download" /><strong>{exporting ? "Preparing CSV…" : "Export analytics CSV"}</strong>
-            <small>A spreadsheet of all records for analysis outside BlotterSync.</small></button>}
           {admin && <a className="action-tile" href="/staff-analytics.html#monthly-report"><Icon name="chart" /><strong>Monthly statistics</strong>
             <small>Choose a month and download its draft PDF report.</small></a>}
         </div>
@@ -130,15 +180,18 @@ export function AdminView({ view, me, records, categories, call, guarded, encodi
         notify("Blotter record " + (record.trackingNumber || "") + " filed.");
       }} />}
     </div>
-    {printRecord && <section className="print-report">
-      <h1>BlotterSync incident report</h1>
-      <dl>
-        <dt>Tracking number</dt><dd>{printRecord.trackingNumber}</dd>
-        <dt>Incident date</dt><dd>{when(printRecord.incidentDate, fullDate)}</dd>
-        <dt>Location</dt><dd>{printRecord.location}</dd>
-        <dt>Status</dt><dd>{printRecord.status}</dd>
-      </dl>
-      <h2>Narrative</h2><p className="whitespace-pre-wrap wrap-break-word">{printRecord.narrative}</p>
+    {printRecords && <section className="print-report">
+      {printRecords.map(record => <article key={record.recordId}>
+        <h1>BlotterSync incident report</h1>
+        <dl>
+          <dt>Tracking number</dt><dd>{record.trackingNumber}</dd>
+          <dt>Classification</dt><dd>{classificationNames.get(record.categoryId) || "Unclassified"}</dd>
+          <dt>Incident date (PHT)</dt><dd>{when(record.incidentDate, fullDate)}</dd>
+          <dt>Location</dt><dd>{record.location}</dd>
+          <dt>Status</dt><dd>{record.status}</dd>
+        </dl>
+        <h2>Narrative</h2><p className="whitespace-pre-wrap wrap-break-word">{record.narrative}</p>
+      </article>)}
     </section>}
   </>;
 }
