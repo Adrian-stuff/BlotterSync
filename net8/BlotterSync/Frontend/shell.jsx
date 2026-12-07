@@ -15,6 +15,7 @@ export const deskPages = {
 // Barangay administration lives in the same workspace as the desk, so staff never switch sites.
 export const barangayPages = {
   records: ["shield", "Digital blotter", "Digital blotter", "Every record in the barangay register, latest first. Encode official blotters here."],
+  residents: ["file", "Resident reports", "Resident reports", "Verify resident accounts, find submissions by receipt ID and review them."],
   analytics: ["pin", "Spatial analytics", "Spatial analytics", "Where and when incidents cluster, from the records in your access."],
   trends: ["history", "Incident trends", "Incident trends", "Track recorded incidents by date, category, and status."],
   reports: ["print", "Reports", "Reports", "Print and export official documents. They contain confidential incident details."],

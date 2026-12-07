@@ -40,7 +40,21 @@ public sealed class StaffIncidentIntakeController(ResidentIntakeDbContext intake
                 status = report.Review == null ? "Submitted" : report.Review.Decision
             })
             .ToListAsync(ct);
-        return Ok(reports);
+        var numbers = reports.Where(r => r.status == ResidentIntakeReview.Approved)
+            .ToDictionary(r => TrackingNumber(r.reportId), r => r.reportId);
+        var converted = numbers.Count == 0 ? [] : (await blotters.BlotterRecords.AsNoTracking()
+            .Where(r => numbers.Keys.Contains(r.TrackingNumber))
+            .Select(r => r.TrackingNumber)
+            .ToListAsync(ct)).ToHashSet();
+        return Ok(reports.Select(r => new
+        {
+            r.reportId,
+            r.IncidentDateUtc,
+            r.SubmittedAtUtc,
+            r.Location,
+            status = converted.Contains(TrackingNumber(r.reportId)) ? "Converted" : r.status,
+            trackingNumber = converted.Contains(TrackingNumber(r.reportId)) ? TrackingNumber(r.reportId) : null
+        }));
     }
 
     [AuditOperation("Read", "IntakeReport", "id")]
@@ -68,7 +82,8 @@ public sealed class StaffIncidentIntakeController(ResidentIntakeDbContext intake
             report.Narrative,
             status = formalRecordId != null ? "Converted" : report.Review?.Decision ?? "Submitted",
             report.Review,
-            formalRecordId
+            formalRecordId,
+            trackingNumber = formalRecordId != null ? trackingNumber : null
         });
     }
 
@@ -192,7 +207,7 @@ public sealed class StaffIncidentIntakeController(ResidentIntakeDbContext intake
         return Ok(Receipt(record));
     }
 
-    private static string TrackingNumber(Guid id) => $"RI-{id:N}";
+    internal static string TrackingNumber(Guid id) => $"RI-{id:N}";
     private static object Receipt(BlotterRecord record) => new { record.RecordId, record.TrackingNumber };
 }
 

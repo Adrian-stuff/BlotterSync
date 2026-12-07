@@ -17,6 +17,7 @@ namespace BlotterSync.ResidentIntake;
 [Authorize(Policy = "ResidentAccount")]
 public sealed class ResidentIntakeController(
     ResidentIntakeDbContext db,
+    BlotterSync.Models.BlotterSyncContext blotters,
     IPasswordHasher<ResidentProfile> passwordHasher,
     SigningCredentials signingCredentials,
     IConfiguration configuration) : ControllerBase
@@ -151,6 +152,36 @@ public sealed class ResidentIntakeController(
         return CreatedAtAction(nameof(GetIncident), new { id = report.Id }, new { reportId = report.Id, status = "Submitted" });
     }
 
+    // The resident's own submissions, newest first, so receipt IDs never have to be remembered.
+    [HttpGet("incident-reports")]
+    public async Task<IActionResult> ListIncidents(CancellationToken ct)
+    {
+        var profileId = ProfileId;
+        var reports = await db.ResidentIncidentReports.AsNoTracking()
+            .Where(r => r.ResidentProfileId == profileId)
+            .OrderByDescending(r => r.SubmittedAtUtc)
+            .Take(100)
+            .Select(r => new
+            {
+                r.Id,
+                r.IncidentDateUtc,
+                r.SubmittedAtUtc,
+                r.Location,
+                Decision = r.Review == null ? null : r.Review.Decision
+            })
+            .ToListAsync(ct);
+        var converted = await ConvertedTrackingNumbers(reports.Where(r => r.Decision == ResidentIntakeReview.Approved).Select(r => r.Id), ct);
+        return Ok(reports.Select(r => new
+        {
+            reportId = r.Id,
+            incidentDateUtc = DateTime.SpecifyKind(r.IncidentDateUtc, DateTimeKind.Utc),
+            submittedAtUtc = DateTime.SpecifyKind(r.SubmittedAtUtc, DateTimeKind.Utc),
+            location = r.Location,
+            status = converted.ContainsKey(r.Id) ? "Converted" : r.Decision ?? "Submitted",
+            trackingNumber = converted.GetValueOrDefault(r.Id)
+        }));
+    }
+
     [HttpGet("incident-reports/{id:guid}")]
     public async Task<IActionResult> GetIncident(Guid id, CancellationToken ct)
     {
@@ -158,15 +189,49 @@ public sealed class ResidentIntakeController(
             .Where(r => r.Id == id && r.ResidentProfileId == ProfileId)
             .Select(r => new
             {
-                reportId = r.Id,
-                IncidentDateUtc = DateTime.SpecifyKind(r.IncidentDateUtc, DateTimeKind.Utc),
-                SubmittedAtUtc = DateTime.SpecifyKind(r.SubmittedAtUtc, DateTimeKind.Utc),
+                r.Id,
+                r.IncidentDateUtc,
+                r.SubmittedAtUtc,
                 r.Location,
                 r.Narrative,
-                status = r.Review == null ? "Submitted" : r.Review.Decision
+                Decision = r.Review == null ? null : r.Review.Decision
             })
             .SingleOrDefaultAsync(ct);
-        return report == null ? NotFound() : Ok(report);
+        if (report == null)
+        {
+            return NotFound();
+        }
+
+        var converted = report.Decision == ResidentIntakeReview.Approved
+            ? await ConvertedTrackingNumbers([report.Id], ct)
+            : [];
+        var trackingNumber = converted.GetValueOrDefault(report.Id);
+        return Ok(new
+        {
+            reportId = report.Id,
+            incidentDateUtc = DateTime.SpecifyKind(report.IncidentDateUtc, DateTimeKind.Utc),
+            submittedAtUtc = DateTime.SpecifyKind(report.SubmittedAtUtc, DateTimeKind.Utc),
+            location = report.Location,
+            narrative = report.Narrative,
+            status = trackingNumber != null ? "Converted" : report.Decision ?? "Submitted",
+            trackingNumber
+        });
+    }
+
+    // Converted reports become formal blotters whose tracking number is derived from the receipt ID.
+    private async Task<Dictionary<Guid, string>> ConvertedTrackingNumbers(IEnumerable<Guid> ids, CancellationToken ct)
+    {
+        var numbers = ids.ToDictionary(StaffIncidentIntakeController.TrackingNumber);
+        if (numbers.Count == 0)
+        {
+            return [];
+        }
+
+        var found = await blotters.BlotterRecords.AsNoTracking()
+            .Where(r => numbers.Keys.Contains(r.TrackingNumber))
+            .Select(r => r.TrackingNumber)
+            .ToListAsync(ct);
+        return found.ToDictionary(number => numbers[number], number => number);
     }
 
     private static string NormalizeUsername(string username) => username.Trim().ToUpperInvariant();
