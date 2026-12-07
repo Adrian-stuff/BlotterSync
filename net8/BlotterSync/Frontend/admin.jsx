@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { download, when } from "./api";
 import { Icon } from "./icons";
@@ -11,10 +11,27 @@ const pageSize = 50;
 export function AdminView({ view, me, records, categories, call, guarded, encoding, setEncoding, onFiled, notify }) {
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
-  const [printBatch, setPrintBatch] = useState(null);
+  const [search, setSearch] = useState("");
+  const [selectedId, setSelectedId] = useState("");
+  const [printRecord, setPrintRecord] = useState(null);
   const downloadRequest = useRef(null);
   const printCleanup = useRef(null);
-  const batches = Math.ceil(records.length / pageSize);
+  const printChoices = useMemo(() => {
+    if (view !== "reports") return [];
+    const query = search.trim().toLowerCase();
+    if (!query) return records.slice(0, 20);
+    const exact = records.find(record => record.trackingNumber?.toLowerCase() === query);
+    if (exact) return [exact];
+    const matches = [];
+    for (const record of records) {
+      if (record.trackingNumber?.toLowerCase().includes(query) || record.location?.toLowerCase().includes(query)) {
+        matches.push(record);
+        if (matches.length === 20) break;
+      }
+    }
+    return matches;
+  }, [records, search, view]);
+  const selected = printChoices.find(record => String(record.recordId) === selectedId);
   const admin = me.role === "Admin";
   useEffect(() => () => {
     downloadRequest.current?.abort();
@@ -39,19 +56,16 @@ export function AdminView({ view, me, records, categories, call, guarded, encodi
   }
   function printReport(event) {
     event.preventDefault();
-    if (printCleanup.current) return;
-    const number = Number(new FormData(event.currentTarget).get("batch"));
-    if (!Number.isInteger(number) || number < 1 || number > batches) return;
-    const start = (number - 1) * pageSize;
+    if (!selected || printCleanup.current) return;
     const finish = () => {
       window.removeEventListener("afterprint", finish);
       document.documentElement.classList.remove("printing-report");
       printCleanup.current = null;
-      setPrintBatch(null);
+      setPrintRecord(null);
     };
     printCleanup.current = finish;
     window.addEventListener("afterprint", finish, { once: true });
-    flushSync(() => setPrintBatch({ number, batches, records: records.slice(start, start + pageSize) }));
+    flushSync(() => setPrintRecord(selected));
     document.documentElement.classList.add("printing-report");
     try {
       window.print();
@@ -79,13 +93,25 @@ export function AdminView({ view, me, records, categories, call, guarded, encodi
       {view === "reports" && <section className="panel padded">
         <h2 className="panel-title">Export official documents</h2>
         <p className="hint" style={{ margin: "6px 0 20px" }}>Printed and exported reports contain confidential incident details.</p>
-        <form className="flex flex-wrap items-end gap-3 mb-5" onSubmit={printReport}>
-          <label className="standalone-field">Print batch (of {batches})
-            <input className="w-28" name="batch" type="number" defaultValue={1} min={1} max={batches}
-              required disabled={!batches || !!printBatch} aria-describedby="print-batch-help" />
-          </label>
-          <Button icon="print" type="submit" disabled={!batches || !!printBatch}>Print blotter report</Button>
-          <small className="basis-full" id="print-batch-help">Each batch includes up to {pageSize} records, newest first.</small>
+        <form className="grid gap-3 mb-5" onSubmit={printReport}>
+          <div className="standalone-field">
+            <label htmlFor="blotter-print-search">Find a blotter</label>
+            <input id="blotter-print-search" type="search" placeholder="Tracking number or location"
+              value={search} disabled={!records.length || !!printRecord}
+              onChange={event => { setSearch(event.target.value); setSelectedId(""); }} />
+          </div>
+          <div className="standalone-field min-w-0">
+            <label htmlFor="blotter-print-record">Blotter to print</label>
+            <select className="w-full min-w-0" id="blotter-print-record" value={selected ? selectedId : ""}
+              disabled={!printChoices.length || !!printRecord} required onChange={event => setSelectedId(event.target.value)}>
+              <option value="">{printChoices.length ? "Choose a blotter" : "No matching blotters"}</option>
+              {printChoices.map(record => <option key={record.recordId} value={record.recordId}>
+                {record.trackingNumber} · {when(record.incidentDate, fullDate)} · {record.location}
+              </option>)}
+            </select>
+          </div>
+          {printChoices.length === 20 && <small>Showing the first 20 matches. Search by tracking number to narrow the results.</small>}
+          <div><Button icon="print" type="submit" disabled={!selected || !!printRecord}>Print blotter report</Button></div>
         </form>
         <div className="action-tiles">
           {admin && <button type="button" className="action-tile" onClick={exportCsv} disabled={exporting}
@@ -104,21 +130,28 @@ export function AdminView({ view, me, records, categories, call, guarded, encodi
         notify("Blotter record " + (record.trackingNumber || "") + " filed.");
       }} />}
     </div>
-    {printBatch && <section className="print-report"><h1>BlotterSync incident report</h1>
-      <p>Batch {printBatch.number} of {printBatch.batches}</p>
-      <RecordsTable records={printBatch.records} print /></section>}
+    {printRecord && <section className="print-report">
+      <h1>BlotterSync incident report</h1>
+      <dl>
+        <dt>Tracking number</dt><dd>{printRecord.trackingNumber}</dd>
+        <dt>Incident date</dt><dd>{when(printRecord.incidentDate, fullDate)}</dd>
+        <dt>Location</dt><dd>{printRecord.location}</dd>
+        <dt>Status</dt><dd>{printRecord.status}</dd>
+      </dl>
+      <h2>Narrative</h2><p className="whitespace-pre-wrap wrap-break-word">{printRecord.narrative}</p>
+    </section>}
   </>;
 }
 
 const fullDate = { year: "numeric", hour: "2-digit", minute: "2-digit" };
 
-function RecordsTable({ records, print = false }) {
+function RecordsTable({ records }) {
   return <div className="table-wrap"><table>
     <thead><tr><th scope="col">Tracking no.</th><th scope="col">Date</th><th scope="col">Location</th><th scope="col">Status</th><th scope="col">Narrative</th></tr></thead>
     <tbody>{records.map(record => <tr key={record.recordId}><td className="mono whitespace-nowrap">{record.trackingNumber}</td>
       <td className="whitespace-nowrap text-sm">{when(record.incidentDate, fullDate)}</td><td className="location-cell">{record.location}</td>
       <td><Badge status={record.status} /></td>
-      <td className="min-w-64 text-sm"><span className={print ? "whitespace-pre-line" : "clamp whitespace-pre-line"} title={print ? undefined : record.narrative}>{record.narrative}</span></td></tr>)}</tbody>
+      <td className="min-w-64 text-sm"><span className="clamp whitespace-pre-line" title={record.narrative}>{record.narrative}</span></td></tr>)}</tbody>
   </table></div>;
 }
 

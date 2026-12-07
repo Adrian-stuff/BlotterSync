@@ -203,16 +203,23 @@ async function dashboard(page, base, mobile, admin) {
   await visible(page.getByRole("button", { name: "Export analytics CSV" }), "Administrator export action is missing.");
   await page.evaluate(() => {
     window.print = () => {
-      window.printedRows = document.querySelectorAll(".print-report tbody tr").length;
+      window.printedTracking = [...document.querySelectorAll(".print-report dl dd")][0]?.textContent;
       setTimeout(() => window.dispatchEvent(new Event("afterprint")), 0);
     };
   });
   const print = page.getByRole("button", { name: "Print blotter report" });
+  const blotter = page.getByLabel("Blotter to print");
+  assert.equal(await print.isDisabled(), true);
+  const tracking = await blotter.locator("option").nth(1).textContent();
+  const trackingNumber = tracking.split(" · ")[0].trim();
+  await page.getByLabel("Find a blotter").fill(trackingNumber);
+  assert.equal(await blotter.locator("option").count(), 2);
   for (let i = 0; i < 2; i++) {
+    const value = await blotter.locator("option").nth(1).getAttribute("value");
+    await blotter.selectOption(value);
     await print.click();
-    await page.waitForFunction(() => !document.documentElement.classList.contains("printing-report"));
-    assert(await page.evaluate(() => window.printedRows > 0 && window.printedRows <= 50));
-    assert.equal(await page.locator(".print-report").count(), 0);
+    await page.locator(".print-report").waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => window.printedTracking), trackingNumber);
   }
   await noHorizontalOverflow(page, "Administrator reports");
   if (mobile) await menu.click();
