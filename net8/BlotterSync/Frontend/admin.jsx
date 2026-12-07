@@ -1,42 +1,64 @@
 import React, { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { request, when } from "./api";
+import { download, when } from "./api";
 import { Icon } from "./icons";
 import { Badge, Button, Metrics } from "./workspace-views";
 
 const initialAdvisory = { message: "", severity: "Info", expires: "" };
+const pageSize = 50;
 
 // The barangay administration pages, rendered inside the shared staff workspace.
 export function AdminView({ view, me, records, categories, call, guarded, encoding, setEncoding, onFiled, notify }) {
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
-  const [printing, setPrinting] = useState(false);
+  const [printBatch, setPrintBatch] = useState(null);
+  const downloadRequest = useRef(null);
+  const printCleanup = useRef(null);
+  const batches = Math.ceil(records.length / pageSize);
   const admin = me.role === "Admin";
-  async function download() {
+  useEffect(() => () => {
+    downloadRequest.current?.abort();
+    printCleanup.current?.();
+  }, []);
+
+  async function exportCsv() {
+    if (downloadRequest.current) return;
+    const controller = new AbortController();
+    downloadRequest.current = controller;
     setExporting(true);
     setError("");
     try {
-      const response = await guarded(request, "/api/BlotterRecords/Export");
-      const blob = await response.blob();
-      const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(response.headers.get("Content-Disposition") || "");
-      const url = URL.createObjectURL(blob);
-      const link = Object.assign(document.createElement("a"), { href: url, download: match?.[1] || "BlotterReport.csv" });
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      await guarded(download, "/api/BlotterRecords/Export", { signal: controller.signal });
     } catch (error) {
-      setError(error.status === 403 ? "Only administrators can export reports." : error.message);
+      if (!controller.signal.aborted)
+        setError(error.status === 403 ? "Only administrators can export reports." : error.message);
     } finally {
-      setExporting(false);
+      downloadRequest.current = null;
+      if (!controller.signal.aborted) setExporting(false);
     }
   }
-  function printReport() {
-    flushSync(() => setPrinting(true));
+  function printReport(event) {
+    event.preventDefault();
+    if (printCleanup.current) return;
+    const number = Number(new FormData(event.currentTarget).get("batch"));
+    if (!Number.isInteger(number) || number < 1 || number > batches) return;
+    const start = (number - 1) * pageSize;
+    const finish = () => {
+      window.removeEventListener("afterprint", finish);
+      document.documentElement.classList.remove("printing-report");
+      printCleanup.current = null;
+      setPrintBatch(null);
+    };
+    printCleanup.current = finish;
+    window.addEventListener("afterprint", finish, { once: true });
+    flushSync(() => setPrintBatch({ number, batches, records: records.slice(start, start + pageSize) }));
     document.documentElement.classList.add("printing-report");
-    window.print();
-    document.documentElement.classList.remove("printing-report");
-    setPrinting(false);
+    try {
+      window.print();
+    } catch {
+      finish();
+      setError("The browser could not open the print dialog.");
+    }
   }
   return <>
     <div className="admin-ui">
@@ -57,10 +79,16 @@ export function AdminView({ view, me, records, categories, call, guarded, encodi
       {view === "reports" && <section className="panel padded">
         <h2 className="panel-title">Export official documents</h2>
         <p className="hint" style={{ margin: "6px 0 20px" }}>Printed and exported reports contain confidential incident details.</p>
+        <form className="flex flex-wrap items-end gap-3 mb-5" onSubmit={printReport}>
+          <label className="standalone-field">Print batch (of {batches})
+            <input className="w-28" name="batch" type="number" defaultValue={1} min={1} max={batches}
+              required disabled={!batches || !!printBatch} aria-describedby="print-batch-help" />
+          </label>
+          <Button icon="print" type="submit" disabled={!batches || !!printBatch}>Print blotter report</Button>
+          <small className="basis-full" id="print-batch-help">Each batch includes up to {pageSize} records, newest first.</small>
+        </form>
         <div className="action-tiles">
-          <button type="button" className="action-tile" onClick={printReport}><Icon name="print" /><strong>Print blotter report</strong>
-            <small>Every record with its date, location, status and narrative.</small></button>
-          {admin && <button type="button" className="action-tile" onClick={download} disabled={exporting}
+          {admin && <button type="button" className="action-tile" onClick={exportCsv} disabled={exporting}
             aria-label="Export analytics CSV"><Icon name="download" /><strong>{exporting ? "Preparing CSV…" : "Export analytics CSV"}</strong>
             <small>A spreadsheet of all records for analysis outside BlotterSync.</small></button>}
           {admin && <a className="action-tile" href="/staff-analytics.html#monthly-report"><Icon name="chart" /><strong>Monthly statistics</strong>
@@ -76,8 +104,9 @@ export function AdminView({ view, me, records, categories, call, guarded, encodi
         notify("Blotter record " + (record.trackingNumber || "") + " filed.");
       }} />}
     </div>
-    {printing && <section className="print-report"><h1>BlotterSync incident report</h1>
-      <RecordsTable records={records} print /></section>}
+    {printBatch && <section className="print-report"><h1>BlotterSync incident report</h1>
+      <p>Batch {printBatch.number} of {printBatch.batches}</p>
+      <RecordsTable records={printBatch.records} print /></section>}
   </>;
 }
 
@@ -112,7 +141,6 @@ function RecordCards({ records }) {
 
 function AdminRecords({ records }) {
   const [page, setPage] = useState(0);
-  const pageSize = 50;
   const last = Math.max(0, Math.ceil(records.length / pageSize) - 1);
   const index = Math.min(page, last);
   const shown = records.slice(index * pageSize, (index + 1) * pageSize);

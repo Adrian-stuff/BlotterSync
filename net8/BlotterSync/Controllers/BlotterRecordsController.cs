@@ -39,7 +39,8 @@ namespace BlotterSync.Controllers
             [FromQuery] int? categoryId = null,
             [FromQuery] DateTimeOffset? incidentFrom = null,
             [FromQuery] DateTimeOffset? incidentBefore = null,
-            [FromQuery] bool? verified = null)
+            [FromQuery] bool? verified = null,
+            CancellationToken ct = default)
         {
             var query = AccessibleRecords();
             if (!includeArchived)
@@ -88,7 +89,7 @@ namespace BlotterSync.Controllers
             }
 
             var records = await query.AsNoTracking().Include(b => b.Details)
-                .OrderByDescending(b => b.IncidentDate).ThenByDescending(b => b.RecordId).ToListAsync();
+                .OrderByDescending(b => b.IncidentDate).ThenByDescending(b => b.RecordId).ToListAsync(ct);
             return Ok(_mapper.Map<IEnumerable<BlotterRecordDTO>>(records));
         }
 
@@ -119,7 +120,8 @@ namespace BlotterSync.Controllers
         [Authorize(Roles = "Admin")]
         [AuditOperation("Export", "BlotterRecord")]
         [HttpGet("Export")]
-        public async Task<IActionResult> ExportBlotterRecordsToCSV([FromQuery] bool includeArchived = false)
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task ExportBlotterRecordsToCSV([FromQuery] bool includeArchived = false, CancellationToken ct = default)
         {
             var query = AccessibleRecords();
             if (!includeArchived)
@@ -127,26 +129,25 @@ namespace BlotterSync.Controllers
                 query = query.Where(b => b.Status != BlotterRecord.ArchivedStatus);
             }
 
-            var records = await query.OrderByDescending(b => b.IncidentDate).ToListAsync();
+            var records = query.AsNoTracking().OrderByDescending(b => b.IncidentDate).ThenByDescending(b => b.RecordId)
+                .Select(b => new { b.TrackingNumber, b.IncidentDate, b.Location, b.Status, b.Narrative });
 
-            var builder = new StringBuilder();
-            builder.AppendLine("Tracking Number,Incident Date,Location,Status,Narrative");
-
-            foreach (var record in records)
+            Response.ContentType = "text/csv";
+            Response.Headers.ContentDisposition = $"attachment; filename=Malanday_BlotterReport_{DateTime.UtcNow:yyyyMMdd}.csv";
+            await using var writer = new StreamWriter(Response.Body, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true),
+                bufferSize: 16_384, leaveOpen: true);
+            await writer.WriteLineAsync("Tracking Number,Incident Date,Location,Status,Narrative".AsMemory(), ct);
+            await foreach (var record in records.AsAsyncEnumerable().WithCancellation(ct))
             {
-                builder.AppendLine(string.Join(",",
+                var line = string.Join(",",
                     CsvField(record.TrackingNumber),
                     CsvField(record.IncidentDate.ToString("yyyy-MM-dd HH:mm")),
                     CsvField(record.Location),
                     CsvField(record.Status),
-                    CsvField(record.Narrative)));
+                    CsvField(record.Narrative));
+                await writer.WriteLineAsync(line.AsMemory(), ct);
             }
-
-            var csvBytes = Encoding.UTF8.GetPreamble()
-                .Concat(Encoding.UTF8.GetBytes(builder.ToString()))
-                .ToArray();
-
-            return File(csvBytes, "text/csv", $"Malanday_BlotterReport_{DateTime.UtcNow:yyyyMMdd}.csv");
+            await writer.FlushAsync(ct);
         }
 
         [AuditOperation("Create", "BlotterRecord", ResultId = "RecordId")]

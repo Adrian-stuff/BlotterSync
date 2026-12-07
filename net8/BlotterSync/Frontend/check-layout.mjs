@@ -201,6 +201,19 @@ async function dashboard(page, base, mobile, admin) {
   if (mobile) await menu.click();
   await page.getByRole("button", { name: "Reports", exact: true }).click();
   await visible(page.getByRole("button", { name: "Export analytics CSV" }), "Administrator export action is missing.");
+  await page.evaluate(() => {
+    window.print = () => {
+      window.printedRows = document.querySelectorAll(".print-report tbody tr").length;
+      setTimeout(() => window.dispatchEvent(new Event("afterprint")), 0);
+    };
+  });
+  const print = page.getByRole("button", { name: "Print blotter report" });
+  for (let i = 0; i < 2; i++) {
+    await print.click();
+    await page.waitForFunction(() => !document.documentElement.classList.contains("printing-report"));
+    assert(await page.evaluate(() => window.printedRows > 0 && window.printedRows <= 50));
+    assert.equal(await page.locator(".print-report").count(), 0);
+  }
   await noHorizontalOverflow(page, "Administrator reports");
   if (mobile) await menu.click();
   await page.getByRole("button", { name: "Incident trends", exact: true }).click();
@@ -310,6 +323,9 @@ const env = {
   ...process.env, ASPNETCORE_ENVIRONMENT: "Development", DOTNET_ENVIRONMENT: "Development",
   DatabaseProvider: "SQLite", Database__EnsureCreated: "true", Demo__Enabled: "true",
   ConnectionStrings__LocalConnection: "Data Source=" + database,
+  ResidentIntake__DatabasePath: path.join(fixture, "resident-intake.db"),
+  AdministrativeAudit__DatabasePath: path.join(fixture, "administrative-audit.db"),
+  PublicAnalytics__DatabasePath: path.join(fixture, "public-analytics.db"),
   Jwt__Key: randomBytes(48).toString("base64"), Jwt__Issuer: "BlotterSyncLayout", Jwt__Audience: "LayoutFixture",
   AI__Provider: "local", AI__ApiKey: "",
   Logging__LogLevel__Default: "Warning",

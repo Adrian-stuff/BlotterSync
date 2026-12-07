@@ -1,4 +1,5 @@
 import { mountDensityMap } from "./incident-density-map.js";
+import { saveDownload } from "./report-download.js";
 
 const form = document.getElementById('filters');
 const statusMessage = document.getElementById('status');
@@ -95,6 +96,7 @@ reportForm.addEventListener('submit', async event => {
     event.preventDefault();
     const month = reportForm.elements.month.value;
     const button = reportForm.querySelector('button');
+    if (button.disabled) return;
     button.disabled = true;
     reportStatus.textContent = 'Preparing report…';
     try {
@@ -106,12 +108,7 @@ reportForm.addEventListener('submit', async event => {
         if (response.status === 503) throw new Error('The Supabase incident report is unavailable. Check the connection and try again.');
         if (!response.ok) throw new Error('The monthly report is temporarily unavailable.');
 
-        const url = URL.createObjectURL(await response.blob());
-        const download = document.createElement('a');
-        download.href = url;
-        download.download = 'Malanday_IncidentStatistics_' + month + '_Supabase_Draft.pdf';
-        download.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        await saveDownload(response, 'Malanday_IncidentStatistics_' + month + '_Supabase_Draft.pdf');
         reportStatus.textContent = 'Draft PDF ready.';
     } catch (error) {
         reportStatus.textContent = error.message;

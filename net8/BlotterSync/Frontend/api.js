@@ -1,3 +1,5 @@
+import { saveDownload } from "../wwwroot/report-download.js";
+
 export class RequestError extends Error {
   constructor(message, status) {
     super(message);
@@ -109,10 +111,5 @@ export async function stream(path, { onEvent, ...options } = {}) {
 export async function download(path, options) {
   const response = await request(path, options);
   const name = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(response.headers.get("Content-Disposition") || "")?.[1] || "export.txt";
-  const url = URL.createObjectURL(await response.blob());
-  const link = Object.assign(document.createElement("a"), { href: url, download: decodeURIComponent(name) });
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  await saveDownload(response, decodeURIComponent(name));
 }

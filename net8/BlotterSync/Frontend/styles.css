@@ -30,5 +30,7 @@
   .printing-report #main > :not(.print-report), .printing-report .workspace-footer { display: none !important; }
   .print-report { display: block; }
   .print-report .table-wrap { overflow: visible; }
+  .print-report thead { display: table-header-group; }
+  .print-report td { overflow-wrap: anywhere; }
   .print-report tr { break-inside: avoid; }
 }

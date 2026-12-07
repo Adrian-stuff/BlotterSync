@@ -32,7 +32,7 @@
 
   <ItemGroup>
     <Content Remove="$(FrontendOutput)/**/*" />
-    <FrontendInput Include="Frontend/*.js;Frontend/*.jsx;Frontend/*.css;wwwroot/workspace.css;wwwroot/public-analytics.js;wwwroot/incident-density-map.js;wwwroot/vendor/leaflet-1.9.4/leaflet.css" />
+    <FrontendInput Include="Frontend/*.js;Frontend/*.jsx;Frontend/*.css;wwwroot/workspace.css;wwwroot/public-analytics.js;wwwroot/incident-density-map.js;wwwroot/report-download.js;wwwroot/vendor/leaflet-1.9.4/leaflet.css" />
   </ItemGroup>
 
   <Target Name="RestoreFrontend"
