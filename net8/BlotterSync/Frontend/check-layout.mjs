@@ -164,6 +164,13 @@ async function workspace(page, base, mobile) {
   await page.goto(base + "/workspace.html");
   await visible(heading(page, "Incident overview"), "The restored workspace did not render.");
   assert.equal(new URL(page.url()).pathname, "/dashboard.html", "The old workspace address did not move to the shared workspace.");
+  const linkedRequests = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/staff/incident-density/linked") linkedRequests.push(request);
+  });
+  await page.goto(base + "/staff-analytics.html");
+  await visible(page.getByText(/Verified incidents assigned to you/), "Officer map must use verified records.");
+  assert.equal(linkedRequests.length, 0, "The officer analytics page requested administrator map data.");
 }
 
 async function dashboard(page, base, mobile, admin) {
@@ -229,6 +236,23 @@ async function dashboard(page, base, mobile, admin) {
   if (mobile) await menu.click();
   await page.getByRole("button", { name: /^Incident register\b/ }).click();
   await visible(heading(page, "Incident register"), "The desk register did not open from the same workspace.");
+  await page.unroute("**/api/staff/incident-density/linked?*");
+  await page.route("**/api/staff/incident-density/linked?*", async route => {
+    const params = new URL(route.request().url()).searchParams;
+    const selected = params.get("from") === "2026-09-14" && params.get("through") === "2026-12-06";
+    await route.fulfill({ json: {
+      coverage: { spatialStatus: "Available", matchingIncidents: 8, mappedIncidents: selected ? 6 : 2 },
+      cells: [{ latitude: 14.64, longitude: 121.09, count: selected ? 6 : 2 }],
+    } });
+  });
+  await page.goto(base + "/staff-analytics.html");
+  const applyFilters = page.getByRole("button", { name: "Apply filters" });
+  await visible(page.getByText("2 mapped of 8 incidents."), "The standalone admin map did not use Supabase-linked locations.");
+  await page.getByLabel("From", { exact: true }).fill("2026-09-14");
+  await page.getByLabel("Through", { exact: true }).fill("2026-12-06");
+  await applyFilters.click();
+  await visible(page.getByText("6 mapped of 8 incidents."), "The standalone admin map did not apply the date range.");
+  await visible(heading(page, "Verified incidents by local hour", 2), "Verified chart scope was not shown.");
 }
 
 async function kiosk(page, base) {

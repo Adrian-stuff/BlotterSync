@@ -5,11 +5,21 @@ const statusMessage = document.getElementById('status');
 const results = document.getElementById('results');
 const token = localStorage.getItem('jwtToken');
 const hourLabel = hour => String(hour).padStart(2, '0') + ':00';
+const number = new Intl.NumberFormat('en-PH');
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 form.elements.through.value = today;
 form.elements.from.value = today.slice(0, 7) + '-01';
 let unmountMap;
 let chart;
+let profile;
+
+async function readAnalytics(url) {
+    const response = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
+    if (response.status === 401 || response.status === 403) throw new Error('Your account cannot view staff incident analytics.');
+    if (response.status === 400) throw new Error('Choose a date range of 1 to 93 days.');
+    if (!response.ok) throw new Error('Incident analytics are temporarily unavailable.');
+    return response.json();
+}
 
 async function loadAnalytics(event) {
     event?.preventDefault();
@@ -17,41 +27,37 @@ async function loadAnalytics(event) {
         statusMessage.textContent = 'Sign in through the staff dashboard to view analytics.';
         return;
     }
+    const button = form.querySelector('button');
+    if (button.disabled) return;
+    button.disabled = true;
     results.hidden = true;
     statusMessage.textContent = 'Loading incident analytics…';
-    const button = form.querySelector('button');
-    button.disabled = true;
     try {
-        const response = await fetch('/api/staff/incident-density?' + new URLSearchParams(new FormData(form)), {
-            headers: { Authorization: 'Bearer ' + token }
-        });
-        if (response.status === 401 || response.status === 403) throw new Error('Your account cannot view staff incident analytics.');
-        if (response.status === 400) throw new Error('Choose a date range of 1 to 93 days.');
-        if (!response.ok) throw new Error('Incident analytics are temporarily unavailable.');
-        const data = await response.json();
+        const query = new URLSearchParams(new FormData(form));
+        profile ??= await readAnalytics('/api/Auth/Me');
+        const admin = profile.role === 'Admin';
+        document.getElementById('monthly-report').hidden = !admin;
+        const staffDensity = '/api/staff/incident-density';
+        const verified = readAnalytics(staffDensity + '?' + query);
+        const density = admin ? readAnalytics(staffDensity + '/linked?' + query) : verified;
+        const [data, hourly] = await Promise.all([density, verified.catch(() => null)]);
         results.hidden = false;
         statusMessage.textContent = '';
-        const { filters, coverage } = data;
-        document.getElementById('active-filters').textContent = filters.from + ' through ' + filters.through +
-            ' · ' + filters.timeZone + ' · ' + filters.scope + ' · ' + filters.incidents;
-        document.getElementById('coverage').textContent = coverage.matchingIncidents + ' matching incidents · ' +
-            (coverage.mappedIncidents === null ? 'PostGIS coverage unavailable' :
-                coverage.mappedIncidents + ' mapped · ' + (coverage.matchingIncidents - coverage.mappedIncidents) + ' without a PostGIS point');
-        document.getElementById('peaks').textContent = data.peakHours.length ?
-            'Peak hours: ' + data.peakHours.map(hourLabel).join(', ') : 'No peak hours in this range.';
+        const { coverage } = data;
+        const mapSource = admin ? 'Supabase PostGIS linked locations' : 'Verified incidents assigned to you';
+        document.getElementById('active-filters').textContent = query.get('from') + ' through ' + query.get('through') +
+            ' · Asia/Manila (UTC+08:00) · ' + mapSource;
+        document.getElementById('coverage').textContent = coverage.mappedIncidents === null
+            ? 'PostGIS location data is unavailable.'
+            : number.format(coverage.mappedIncidents) + ' mapped of ' + number.format(coverage.matchingIncidents) + ' incidents.';
         document.getElementById('map-status').textContent = data.cells.length ?
-            'Each square groups incidents into a 0.005° grid cell.' : 'No density cells to display.';
+            'Each square groups incidents into a 0.005° grid cell.' :
+            coverage.mappedIncidents === null ? '' : 'No linked locations in this date range.';
         const mapElement = document.getElementById('density-map');
         unmountMap?.();
         mapElement.hidden = !data.cells.length;
         unmountMap = data.cells.length ? await mountDensityMap(mapElement, data.cells) : undefined;
-        chart?.destroy();
-        chart = new Chart(document.getElementById('hours'), {
-            type: 'bar',
-            data: { labels: data.hours.map(bucket => hourLabel(bucket.hour)),
-                datasets: [{ label: 'Incidents', data: data.hours.map(bucket => bucket.count), backgroundColor: '#175e64' }] },
-            options: { animation: false, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
-        });
+        renderHours(hourly);
     } catch (error) {
         results.hidden = true;
         statusMessage.textContent = error.message;
@@ -60,15 +66,30 @@ async function loadAnalytics(event) {
     }
 }
 
-form.addEventListener('submit', loadAnalytics);
-loadAnalytics();
+function renderHours(data) {
+    const canvas = document.getElementById('hours');
+    const peaks = document.getElementById('peaks');
+    chart?.destroy();
+    chart = undefined;
+    canvas.hidden = !data?.peakHours.length;
+    if (canvas.hidden) {
+        peaks.textContent = data ? 'No verified incidents in this date range.' : 'Verified incident hours are unavailable.';
+        return;
+    }
+    peaks.textContent = 'Peak hours: ' + data.peakHours.map(hourLabel).join(', ');
+    chart = new Chart(canvas, {
+        type: 'bar',
+        data: { labels: data.hours.map(bucket => hourLabel(bucket.hour)),
+            datasets: [{ label: 'Verified incidents', data: data.hours.map(bucket => bucket.count), backgroundColor: '#175e64' }] },
+        options: { animation: false, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
+    });
+}
 
 const reportForm = document.getElementById('report-filters');
 const reportStatus = document.getElementById('report-status');
-if (token && localStorage.getItem('userRole') === 'Admin') {
-    document.getElementById('monthly-report').hidden = false;
-    reportForm.elements.month.value = today.slice(0, 7);
-}
+reportForm.elements.month.value = today.slice(0, 7);
+form.addEventListener('submit', loadAnalytics);
+loadAnalytics();
 
 reportForm.addEventListener('submit', async event => {
     event.preventDefault();

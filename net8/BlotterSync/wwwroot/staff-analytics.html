@@ -30,10 +30,10 @@
   <p id="status" role="status" class="hint"></p>
 </section>
 <div id="results" hidden>
-  <div class="panel padded" style="margin-top:24px"><div class="facts"><p id="active-filters"></p><p id="coverage"></p><p id="peaks"></p></div></div>
+  <div class="panel padded" style="margin-top:24px"><div class="facts"><p id="active-filters"></p><p id="coverage"></p></div></div>
   <div class="analytics-grid">
     <section class="panel padded"><h2 class="panel-title">Incident density</h2><p id="map-status" class="hint"></p><div id="density-map" class="map-frame" aria-label="Incident counts by grid cell"></div></section>
-    <section class="panel padded"><h2 class="panel-title">Incidents by local hour</h2><canvas id="hours" role="img" aria-label="Incident counts for each local hour"></canvas></section>
+    <section class="panel padded"><h2 class="panel-title">Verified incidents by local hour</h2><p id="peaks" class="hint"></p><canvas id="hours" role="img" aria-label="Verified incident counts for each local hour"></canvas></section>
   </div>
 </div>
 <section id="monthly-report" class="panel padded" style="margin-top:24px" hidden>
