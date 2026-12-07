@@ -1,0 +1,88 @@
+{
+  "result": "passed",
+  "first_refresh": {
+    "source_rows": 10003,
+    "eligible_rows": 7600,
+    "loaded_rows": 7600,
+    "excluded_archived": 2400,
+    "rejected_rows": 3,
+    "rejected_by_reason": {
+      "invalid_date": 1,
+      "unknown_category": 1,
+      "invalid_status": 1
+    },
+    "reconciled_date_category_status_groups": 5292,
+    "fact_sha256": "ce93236b1f9387d991bb5a9fd46494dbfa821072b7563f9725f74b3928fed4b6",
+    "reconciliation": "passed",
+    "warehouse_schema_version": 1,
+    "sqlite_version": "3.53.1",
+    "dimension_rows": {
+      "dates": 292,
+      "categories": 8,
+      "statuses": 3
+    },
+    "started_utc": "2026-12-06T06:30:36.179+00:00",
+    "ended_utc": "2026-12-06T06:30:36.322+00:00",
+    "elapsed_seconds": 0.1422
+  },
+  "repeat_refresh": {
+    "source_rows": 10003,
+    "eligible_rows": 7600,
+    "loaded_rows": 7600,
+    "excluded_archived": 2400,
+    "rejected_rows": 3,
+    "rejected_by_reason": {
+      "invalid_date": 1,
+      "unknown_category": 1,
+      "invalid_status": 1
+    },
+    "reconciled_date_category_status_groups": 5292,
+    "fact_sha256": "ce93236b1f9387d991bb5a9fd46494dbfa821072b7563f9725f74b3928fed4b6",
+    "reconciliation": "passed",
+    "warehouse_schema_version": 1,
+    "sqlite_version": "3.53.1",
+    "dimension_rows": {
+      "dates": 292,
+      "categories": 8,
+      "statuses": 3
+    },
+    "started_utc": "2026-12-06T06:30:36.371+00:00",
+    "ended_utc": "2026-12-06T06:30:36.545+00:00",
+    "elapsed_seconds": 0.1748
+  },
+  "changed_source_refresh": {
+    "source_rows": 10002,
+    "eligible_rows": 7599,
+    "loaded_rows": 7599,
+    "excluded_archived": 2400,
+    "rejected_rows": 3,
+    "rejected_by_reason": {
+      "invalid_date": 1,
+      "unknown_category": 1,
+      "invalid_status": 1
+    },
+    "reconciled_date_category_status_groups": 5292,
+    "fact_sha256": "7018a7917bd823d2a2c9c8e926b247c450f9fb947c5bc81ea64d720bfd740d67",
+    "reconciliation": "passed",
+    "warehouse_schema_version": 1,
+    "sqlite_version": "3.53.1",
+    "dimension_rows": {
+      "dates": 292,
+      "categories": 8,
+      "statuses": 3
+    },
+    "started_utc": "2026-12-06T06:30:36.558+00:00",
+    "ended_utc": "2026-12-06T06:30:36.936+00:00",
+    "elapsed_seconds": 0.3782
+  },
+  "checks": {
+    "independent_sql_group_comparison": "passed",
+    "utc_to_philippine_day_rollover": "passed",
+    "integrity_check": "passed",
+    "source_unchanged": "passed",
+    "unchanged_repeat_hash": "passed",
+    "source_changes_reflected": "passed",
+    "forced_load_error_rolled_back": "passed",
+    "unrelated_target_rejected": "passed"
+  }
+}

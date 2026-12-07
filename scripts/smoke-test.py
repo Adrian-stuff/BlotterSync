@@ -56,7 +56,8 @@ assert directory['demo'] is True
 contacts = directory['contacts']
 assert [entry['category'] for entry in contacts] == ['Barangay', 'Police', 'Fire', 'Medical']
 for entry in contacts:
-    assert set(entry) == {'agency', 'category', 'availability', 'phoneNumber', 'dialUrl'}
+    assert set(entry) == {'agency', 'category', 'availability', 'phoneNumber', 'dialUrl', 'sourceUrl'}
+    assert entry['sourceUrl'] is None
     assert entry['agency'].startswith('Demo ') and entry['availability'].startswith('Demo availability:')
     assert entry['dialUrl'] == 'tel:' + entry['phoneNumber']
     assert entry['phoneNumber'].startswith('+120255501') and len(entry['phoneNumber']) == 12

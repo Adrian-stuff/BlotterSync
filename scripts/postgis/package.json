@@ -1,0 +1,12 @@
+{
+  "name": "blottersync-postgis-experiment",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "experiment": "node experiment.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@electric-sql/pglite-postgis": "0.3.1"
+  }
+}

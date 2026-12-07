@@ -18,7 +18,9 @@ Open [the officer workspace](http://localhost:5180/workspace.html) and choose **
 
 The React and Tailwind source is in `net8/BlotterSync/Frontend`. .NET builds and serves the Vite output from `wwwroot/react`. For frontend-only changes, run `npm run build --prefix net8/BlotterSync/Frontend` after the initial dependency restore. All browser API requests use the ASP.NET Core server's origin.
 
-The workspace opens at `/` or `/workspace.html`. Staff can sign in at `/index.html`, manage records and advisories at `/dashboard.html`, and open the public kiosk at `/kiosk.html`. Repository-root HTML files are upstream snapshots.
+Staff can sign in at `/index.html`, work at `/dashboard.html`, and open spatial reports at `/staff-analytics.html`. The earlier `/workspace.html` address still opens the staff workspace. The public kiosk is at `/kiosk.html`. When the React portal is built, `/` opens `/portal/`; otherwise, it serves the staff dashboard.
+
+Application pages live in `net8/BlotterSync/wwwroot`. The portal's Vite entry is `portal/index.html`, which GitHub Pages builds. Browser checks live with the frontend, .NET tests are in `BlotterSync.Tests`, and evaluation scripts are under `scripts`. See [warehouse and spatial evaluation](docs/DATABASE_EVALUATION.md) for the coursework checks.
 
 ## Enable AI
 
