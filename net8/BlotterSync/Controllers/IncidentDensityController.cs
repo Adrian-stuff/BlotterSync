@@ -20,8 +20,7 @@ public sealed class IncidentDensityController(BlotterSyncContext db, IConfigurat
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> Get(DateOnly from, DateOnly through, CancellationToken ct, int? categoryId = null)
     {
-        if (from <= DateOnly.MinValue || through >= DateOnly.MaxValue || through < from ||
-            through.DayNumber - from.DayNumber >= 93)
+        if (!ValidRange(from, through))
             return BadRequest("Specify an inclusive date range of 1 to 93 days.");
         var start = new DateTimeOffset(from.ToDateTime(TimeOnly.MinValue), FieldOffset).UtcDateTime;
         var end = new DateTimeOffset(through.AddDays(1).ToDateTime(TimeOnly.MinValue), FieldOffset).UtcDateTime;
@@ -62,6 +61,62 @@ public sealed class IncidentDensityController(BlotterSyncContext db, IConfigurat
             cells
         });
     }
+
+    [HttpGet("linked")]
+    [Authorize(Roles = "Admin")]
+    [AuditOperation("Read", "LinkedIncidentDensity")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> GetLinked(DateOnly from, DateOnly through, CancellationToken ct, int? categoryId = null)
+    {
+        if (!ValidRange(from, through))
+            return BadRequest("Specify an inclusive date range of 1 to 93 days.");
+
+        var connectionString = configuration.GetConnectionString("AdminIncidentDensity");
+        if (string.IsNullOrWhiteSpace(connectionString))
+            return Ok(LinkedCoverage("NotConfigured"));
+
+        try
+        {
+            await using var connection = new NpgsqlConnection(connectionString);
+            await connection.OpenAsync(ct);
+            await using var command = new NpgsqlCommand("""
+                SELECT latitude, longitude, SUM(incident_count)::integer
+                FROM blottersync_private.admin_incident_density_daily
+                WHERE incident_day BETWEEN @from AND @through
+                    AND (@category IS NULL OR category_id = @category)
+                GROUP BY latitude, longitude
+                """, connection);
+            command.Parameters.AddWithValue("from", from);
+            command.Parameters.AddWithValue("through", through);
+            command.Parameters.Add("category", NpgsqlTypes.NpgsqlDbType.Integer).Value =
+                (object?)categoryId ?? DBNull.Value;
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var cells = new List<DensityCell>();
+            var matching = 0;
+            while (await reader.ReadAsync(ct))
+            {
+                var count = reader.GetInt32(2);
+                matching += count;
+                if (!reader.IsDBNull(0))
+                    cells.Add(new DensityCell(reader.GetDouble(0), reader.GetDouble(1), count));
+            }
+            return Ok(LinkedCoverage("Available", matching, cells));
+        }
+        catch (NpgsqlException) when (!ct.IsCancellationRequested)
+        {
+            return Ok(LinkedCoverage("Unavailable"));
+        }
+    }
+
+    private static bool ValidRange(DateOnly from, DateOnly through) =>
+        from > DateOnly.MinValue && through < DateOnly.MaxValue && through >= from &&
+        through.DayNumber - from.DayNumber < 93;
+
+    private static object LinkedCoverage(string spatialStatus, int? matching = null, List<DensityCell>? cells = null) => new
+    {
+        coverage = new { matchingIncidents = matching, mappedIncidents = cells?.Sum(c => c.Count), spatialStatus },
+        cells = cells ?? [],
+    };
 
     internal static async Task<List<DensityCell>> ReadDensityAsync(string connectionString, int[] ids, CancellationToken ct)
     {

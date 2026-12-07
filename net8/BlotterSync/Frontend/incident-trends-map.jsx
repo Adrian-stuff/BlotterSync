@@ -16,7 +16,7 @@ export function IncidentTrendsMap({ call, current, allDates, category, demo }) {
   const through = current.end;
   const query = new URLSearchParams({ from, through });
   if (category) query.set("categoryId", category);
-  const path = "/api/staff/incident-density?" + query;
+  const path = "/api/staff/incident-density/linked?" + query;
   const [response, setResponse] = useState(null);
   const active = response?.path === path ? response : null;
 
@@ -43,7 +43,7 @@ export function IncidentTrendsMap({ call, current, allDates, category, demo }) {
     } else {
       const mapped = number.format(coverage.mappedIncidents);
       const verified = number.format(coverage.matchingIncidents);
-      status = mapped + " mapped of " + verified + " verified incidents.";
+      status = mapped + " mapped of " + verified + " incidents.";
     }
   }
 
@@ -51,7 +51,7 @@ export function IncidentTrendsMap({ call, current, allDates, category, demo }) {
     <h3 id="trends-density-title" className="m-0 text-base">Incident density map</h3>
     <p className="mt-2 mb-0 text-sm text-desk-muted">
       {allDates ? "Map shows the last 12 weeks. " : ""}
-      Each square groups linked locations into a 0.005° grid cell. Darker squares show more incidents.
+      Supabase PostGIS groups linked locations into 0.005° cells. Darker squares show more incidents.
     </p>
     {demo && <p className="mt-2 mb-0 text-sm font-medium text-desk-muted">Synthetic demo data</p>}
     <p className="mt-2 mb-0 text-sm font-medium" role="status">{status}</p>

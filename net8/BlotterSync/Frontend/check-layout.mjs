@@ -207,7 +207,7 @@ async function dashboard(page, base, mobile, admin) {
   await visible(density.getByText("PostGIS location data is not configured for this server."),
     "The local PostGIS coverage message did not appear.");
   assert.match(await density.innerText(), /Map shows the last 12 weeks/);
-  await page.route("**/api/staff/incident-density?*", async route => {
+  await page.route("**/api/staff/incident-density/linked?*", async route => {
     const query = new URL(route.request().url()).searchParams;
     assert.equal((Date.parse(query.get("through")) - Date.parse(query.get("from"))) / 86400000, 83);
     await route.fulfill({ json: {
@@ -216,7 +216,7 @@ async function dashboard(page, base, mobile, admin) {
     } });
   });
   await trends.getByRole("button", { name: "Refresh", exact: true }).click();
-  await visible(density.getByText("6 mapped of 8 verified incidents."), "The map coverage did not render.");
+  await visible(density.getByText("6 mapped of 8 incidents."), "The map coverage did not render.");
   const map = density.getByRole("group", { name: "Mapped incident counts by grid cell" });
   await visible(map.getByRole("button", { name: "Zoom in" }), "The Leaflet map did not load.");
   assert.equal(await map.locator(".leaflet-interactive").count(), 2, "The map did not render both density cells.");

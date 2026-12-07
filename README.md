@@ -140,7 +140,7 @@ For synthetic verification run dotnet test BlotterSync.Tests/BlotterSync.Tests.c
 
 Open Incident analytics from the staff dashboard. Officers see assigned blotters and administrators see all assignments. The date filters are inclusive in Manila time and the hour chart includes verified, unarchived records with or without a map point. The density map groups already-linked private PostGIS points into 0.005-degree cells. It reports the mapped subset separately.
 
-Administrators can also open the map under Incident trends. It follows the selected period and category. With All dates selected, the charts cover the full history and the map shows the last 12 completed weeks.
+Administrators can also open Supabase-linked locations under Incident trends. It follows the selected period and category. With All dates selected, the charts cover the full history and the map shows the last 84 completed days. Install `scripts/admin-incident-density.sql` in Supabase and set `ConnectionStrings__AdminIncidentDensity` to a TLS-verified PostgreSQL login with schema USAGE and SELECT on the private aggregate view only. The linked-location map excludes archived records and uses a separate endpoint from verified staff analytics.
 
 Administrators can download a draft monthly PDF from Incident analytics or call
 `GET /api/staff/reports/monthly-incidents/{YYYY-MM}.pdf` with their bearer token.
